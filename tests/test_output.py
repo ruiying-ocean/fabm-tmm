@@ -79,3 +79,13 @@ def test_one_and_two_ranks_write_identical_files(mpiexec, tmp_path):
             assert a.variables.keys() == b.variables.keys()
             for k in a.variables:
                 assert np.array_equal(a[k][:], b[k][:], equal_nan=True), k
+
+
+def test_fresh_writer_overwrites_partial_file(tmp_path):
+    g = toy_grid(); cols = serial_columns(g); b = Biology(DATA / "npzd.yaml", cols, INPUTS, 3600.0)
+    c = [np.full(cols.npoint, 1.0) for _ in b.interior_names]
+    for _ in range(2):  # a resubmitted segment writes the same file again
+        w = MeanWriter(tmp_path / "m.nc", g, cols, b, 1, [])
+        w.add(c, 86400.0); w.flush_if_due(1 / 360)
+    with netCDF4.Dataset(tmp_path / "m.nc") as ds:
+        assert ds["time"][:].tolist() == [0.5]

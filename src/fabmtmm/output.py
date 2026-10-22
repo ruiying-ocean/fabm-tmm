@@ -36,6 +36,9 @@ class MeanWriter:
 
     Means are stored as float32 (files stay small); restarts are float64. Call `add` BEFORE
     `biology.conserved_totals()`, which recomputes FABM diagnostics at t = 0.
+    A new instance overwrites `path` at its first write and appends afterwards. An interval that is not a whole number
+    of steps ends at the next step boundary (time_bnds hold the real span). Diagnostics and bottom/surface state given
+    to `add` are FABM's values from the step just taken.
     """
 
     def __init__(self, path, grid, columns, biology, interval_days, diagnostics):
@@ -50,6 +53,7 @@ class MeanWriter:
         self.interval = interval_days * 86400.0
         self._diags = [diags[d] for d in diagnostics]
         self._interior = set(biology.interior_names) | {v.output_name for v in self._diags if np.ndim(v.value) == 2}
+        self._started = False  # the first write of an instance truncates: a resubmitted segment must not append to a partial file
         self._sums = None
         self._weight = 0.0
 
@@ -93,13 +97,14 @@ class MeanWriter:
     def _write(self, means, start, end):
         grid = self.grid
         meta = self._meta()
-        with netCDF4.Dataset(self.path, "a" if self.path.exists() else "w") as ds:
+        with netCDF4.Dataset(self.path, "a" if self._started else "w") as ds:
             if "time" not in ds.dimensions:
                 ds.createDimension("time", None); ds.createDimension("bnds", 2)
                 _create_coords(ds, grid)
                 t = ds.createVariable("time", "f8", ("time",))
                 t.units, t.calendar, t.bounds = TIME_UNITS, "360_day", "time_bnds"
                 ds.createVariable("time_bnds", "f8", ("time", "bnds"))
+            self._started = True
             n = len(ds["time"])
             ds["time"][n] = (start + end) / 2
             ds["time_bnds"][n, :] = [start, end]
@@ -139,10 +144,10 @@ def read_restart(path, prepared):
     Raises ValueError if the restart was made for another circulation or transport time step."""
     grid = prepared.grid
     with netCDF4.Dataset(path) as ds:
-        if ds.prepared_source != prepared.source:
-            raise ValueError(f"restart {path} has prepared_source {ds.prepared_source!r}, not {prepared.source!r}")
-        if ds.transport_timestep != prepared.dt:
-            raise ValueError(f"restart {path} has transport_timestep {ds.transport_timestep}, not {prepared.dt}")
+        if getattr(ds, "prepared_source", None) != prepared.source:
+            raise ValueError(f"restart {path} has prepared_source {getattr(ds, 'prepared_source', None)!r}, not {prepared.source!r}")
+        if getattr(ds, "transport_timestep", None) != prepared.dt:
+            raise ValueError(f"restart {path} has transport_timestep {getattr(ds, 'transport_timestep', None)}, not {prepared.dt}")
         interior, bottom = {}, {}
         for name, v in ds.variables.items():
             if v.dimensions == ("z", "lat", "lon"):
