@@ -1,0 +1,2 @@
+[build_ext]
+cmake_opts=-DFABM_EXTRA_INSTITUTES=uea -DFABM_UEA_BASE=$HOME/fabm-planktom-fabmtmm

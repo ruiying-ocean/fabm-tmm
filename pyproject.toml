@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools >= 61.0.0", "setuptools_scm >= 8", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fabmtmm"
+dynamic = ["version"]
+description = "Run FABM biogeochemistry on ocean transport matrices"
+requires-python = ">=3.9"
+license = {text = "GPL-2.0-or-later"}
+dependencies = ["numpy", "scipy", "xarray", "pyyaml"]
+
+[tool.setuptools_scm]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["data: real-data test, runs only with FABMTMM_DATA_TESTS=1"]

@@ -1,1 +1,10 @@
 .superpowers/
+*.petsc
+*.bin
+prepared/
+runs/
+src/fabmtmm/libfabm_*
+.dev-build/
+setup.cfg
+__pycache__/
+*.egg-info/
