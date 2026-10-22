@@ -45,7 +45,8 @@ def test_npzd_nitrogen_conserved_in_short_and_full_columns():
     assert abs(b.conserved_totals()[0][2] - before) < 1e-13 * abs(before)
 
 
-def test_planktom_closed_column_of_one_layer(planktom_dir):
+@pytest.mark.parametrize("diagnostics", [None, ["total_silicate"]])
+def test_planktom_closed_column_of_one_layer(planktom_dir, diagnostics):
     # Constant inputs: temperature 15 C, salinity 35, wind 5 m/s, ice 0, shortwave 200 W m-2, air pressure 101325 Pa,
     # dust 1e-10 kg m-2 s-1, coastal sediment fraction 0.01 in the bottom layer only.
     g = toy_grid(); cols = serial_columns(g)
@@ -54,7 +55,8 @@ def test_planktom_closed_column_of_one_layer(planktom_dir):
     inputs = {"temperature": 15.0, "practical_salinity": 35.0, "wind_speed": 5.0, "ice_area_fraction": 0.0,
               "surface_downwelling_shortwave_flux": 200.0, "surface_air_pressure": 101325.0,
               "dust/dust_deposition_flux": 1e-10, "iron/coastal_sediment_fraction": InputField(cols.from_fabm(coastal))}
-    b = Biology(planktom_dir / "testcases/fabm_tmm_closed.yaml", cols, inputs, 8 * 3600.0)
+    b = Biology(planktom_dir / "testcases/fabm_tmm_closed.yaml", cols, inputs, 8 * 3600.0, diagnostics=diagnostics)
+    assert all(v.value is not None for v in b.model.diagnostic_variables if v.part_of_state)
     names = [q[0] for q in b.conserved_totals()]
     before = {n: t for n, _, t, _ in b.conserved_totals()}
     sed0 = b.model.bottom_state.copy()
@@ -96,3 +98,17 @@ def test_set_get_interior_roundtrip_in_short_and_full_columns():
     b.set_interior(c)
     assert all(np.array_equal(x, y) for x, y in zip(b.get_interior(), c))
     assert np.array_equal(np.array(b.model.interior_state)[:, dry], before)  # masked layers untouched
+
+
+def test_selected_diagnostics_preserve_sources_and_totals():
+    cols = serial_columns(toy_grid())
+    inputs = {"downwelling_photosynthetic_radiative_flux": 50.0, "surface_downwelling_photosynthetic_radiative_flux": 200.0}
+    full = Biology(DATA / "npzd.yaml", cols, inputs, 3600.0)
+    selected = Biology(DATA / "npzd.yaml", cols, inputs, 3600.0, diagnostics=["npzd_PPR"])
+    c = full.get_interior()
+    np.testing.assert_array_equal(full.step(c, 0.0, 2), selected.step(c, 0.0, 2))
+    assert full.conserved_totals() == selected.conserved_totals()
+    diags = {v.output_name: v for v in selected.model.diagnostic_variables}
+    assert diags["npzd_NPR"].value is None
+    reference = next(v for v in full.model.diagnostic_variables if v.output_name == "npzd_PPR")
+    np.testing.assert_array_equal(diags["npzd_PPR"].value, reference.value)

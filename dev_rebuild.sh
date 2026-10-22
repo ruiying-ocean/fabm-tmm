@@ -39,3 +39,8 @@ fi
 rm -f "$DEST"/libfabm_*  # a pip install -e . build lacks uea
 echo ">>> Building fabm_tmm"
 cmake --build "$BUILDDIR" --config Release --parallel
+
+echo ">>> Building C++ transport"
+cmake -S "$ROOT/src/fabmtmm/native" -B "$ROOT/.dev-build/tmm_cpp" \
+      -DTMM_CPP_DIR="$DEST" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$ROOT/.dev-build/tmm_cpp" --config Release --parallel

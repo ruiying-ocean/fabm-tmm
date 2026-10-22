@@ -78,7 +78,7 @@ $E/python scripts/compare_fabmos.py $SCRATCH/fabmtmm30_restart.nc $SCRATCH/fabmo
 
 The 2-substep comparison uses `--bgc-timestep 14400` for fabmos and `biology_substeps: 2` for fabm-tmm.
 
-Run times on the Mac, 4 ranks, 30 days:
+Original run times, before the block-transport patch, on the Mac, 4 ranks, 30 days:
 
 | | main loop | wall time |
 |---|---:|---:|
@@ -87,6 +87,97 @@ Run times on the Mac, 4 ranks, 30 days:
 | fabmos, 2 substeps | 21.4 s | |
 | fabm-tmm, 2 substeps | 32.7 s | 34.5 s |
 | fabm-tmm, 1 rank | 67 s | 69 s |
+
+### Performance after block transport and host changes
+
+A fresh comparison on 2026-10-22 used the same setup above, with one numerical-library thread per MPI rank,
+three runs of each implementation in alternating order, and no profiler. The baseline is `31de447`, which
+already includes the TMM block-transport patch. These are medians; wall time includes launch, setup, output,
+restart writing and shutdown.
+
+| Implementation | Main loop | Wall time |
+|---|---:|---:|
+| fabm-tmm, block transport, before host changes | 13.7 s | 15.4 s |
+| fabm-tmm, block transport, with host changes | 12.2 s | 13.9 s |
+| fabmos | 10.6 s | 14.4 s |
+
+The host changes reduce loop time by 11%. The loop is still about 15% slower than fabmos; the slightly shorter
+total runtime in this 30-day test does not establish faster throughput for long simulations. Loop times ranged
+from 13.2–13.8 s before the changes, 12.1–12.5 s afterwards, and 10.408–10.664 s for fabmos. Compare timings within
+this table: the older measurements above were taken in a separate session.
+
+Two changes account for the improvement:
+
+- Select diagnostics before FABM starts, keeping requested outputs and every diagnostic marked `part_of_state`.
+  This retains 513 arrays instead of 857, matching fabmos's selection. On rank 0 their storage falls from
+  182.9 to 109.5 MB. An isolated source calculation was about 7% faster with identical tendencies and conserved
+  quantities. Internal calculations needed by the biology remain enabled.
+- Gather column totals as numerical buffers to rank 0, sum there, and broadcast only the totals. Previously,
+  every rank received and summed all columns through Python object communication. The global column order
+  and NumPy summation order are preserved, including with uneven MPI partitions.
+
+For all three comparisons, the updated code's 68 mean fields, 53 restart fields and logged global totals were
+identical to the baseline. Against fabmos, maximum relative differences remained 5.55e-8 for means, 7.02e-12
+for the restart and 1.89e-15 for totals. All 34 targeted biology, column, conservation, output and run tests passed.
+
+Separate profiles explain why another transport rewrite alone has limited scope: TMM's two matrix products
+take about 2.0 s, versus 1.8 s for fabmos; FABM source calculations take about 5.3–5.5 s. TMM also loads its monthly
+matrices inside the first timed step (about 0.7–0.8 s here), whereas fabmos starts its loop timer after setup.
+Moving that load outside the timer would change the reported loop time without reducing total work.
+
+tmm4py already exposes NumPy views of its native tracer vectors. These results motivated a redesign of
+the whole timestep: reusable packed tracer buffers, fewer conversions between FABM's column layout and
+transport's wet-point layout, and communication overlapped with biology. The C++ backend below implements
+that design. A simple alternative using `np.take` for the state copy was measured and rejected because it
+was slower.
+
+One concrete advantage to retain from TMM/PETSc is exchanging only the remote points a matrix actually needs.
+fabmos uses `Iallgatherv` to replicate the full tracer array on every rank. For `Ae_00` and TMM's four-rank UVic
+partition, the remote points needed per rank are 3023, 5323, 4169 and 1889. With 43 float64 tracers, those are
+0.65–1.83 MB per rank, compared with approximately 22.5 MB of remote tracer values for a full exchange using the
+same partition. These are payload estimates from the matrix structure, not measured network timings.
+
+### C++ backend
+
+The new [C++ transport backend](../cpp-transport.md), selected with `transport: cpp`, replaces the TMM stepping
+layer. It retains FABM and the prepared circulation inputs, batches all tracers, reuses buffers, overlaps
+selective exchange with biology, and combines state transfers with source addition or conservation weighting.
+FABM's column layout still requires conversion to the packed transport layout; the conversions now run in
+C++. A complete profiled UVic run confirmed that `tmm4py`, `petsc4py` and `numba` were never imported.
+
+After the last change, all three implementations were measured again in alternating order, three times each.
+These runs use the same four-process, 43-tracer, 30-day setup and the same FABM library, with one numerical-library
+thread per process and no profiler. Compare implementations within this table, since these are fresh timings.
+
+| Implementation | Median main loop | Loop range | Median wall time |
+|---|---:|---:|---:|
+| fabm-tmm, C++ | 10.0 s | 9.6–10.4 s | 11.93 s |
+| fabm-tmm, patched TMM with host changes | 12.8 s | 12.1–13.4 s | 14.62 s |
+| fabmos | 10.642 s | 10.545–10.665 s | 14.73 s |
+
+For this workload, C++ reduces median loop time by 6% relative to fabmos and 22% relative to patched TMM.
+Total runtime is 19% lower than fabmos. Both C++ and fabmos load their matrices before the loop timer; TMM
+loads them during its first step, so part of the C++/TMM loop difference is setup placement. The wall times
+include that setup for every implementation. These short local runs do not establish long-run throughput
+or scaling across multiple machines.
+
+All three repeats gave the same numerical comparison:
+
+| C++ compared with | 68 mean fields | 53 restart fields | Global totals |
+|---|---:|---:|---:|
+| patched TMM | identical | 5.93e-14 | 8.88e-16 |
+| fabmos | 5.55e-8 | 7.00e-12 | 2.44e-15 |
+
+The entries are maximum relative differences, using the definitions below. All pass the existing tolerances.
+The means match fabmos at float32 resolution. Moving conservation repair's transfers and volume weighting into
+C++ left means, restarts and totals identical to the earlier C++ version. The clipping rules and the order of
+the NumPy column/global sums are unchanged; neither fast-math nor relaxed conservation is used.
+
+All 47 targeted biology, column, conservation, output, run, matrix-file and C++ transport tests passed.
+They cover one/three processes, generic and 43-tracer batches, monthly sparsity changes, remote implicit
+entries, exact conservation repair, one/two biology substeps, and restart chains. The full-model timing above
+uses one biology substep. The C++ backend implements fabm-tmm's transport needs, not the entire tmm4py API;
+Linux builds and cluster scaling have not been tested.
 
 ## What `compare_fabmos.py` checks
 

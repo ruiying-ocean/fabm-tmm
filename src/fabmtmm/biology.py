@@ -9,7 +9,7 @@ SECONDS_PER_YEAR = 360 * 86400
 
 
 class Biology:
-    def __init__(self, yaml_path, columns, inputs, dt_bio, libname=LIBNAME):
+    def __init__(self, yaml_path, columns, inputs, dt_bio, libname=LIBNAME, diagnostics=None):
         self.columns = columns
         self.dt_bio = float(dt_bio)
         nz, ncol = columns.nz, columns.ncol
@@ -44,6 +44,9 @@ class Biology:
                 dep.value = float(value)
         deps = list(m.interior_dependencies) + list(m.horizontal_dependencies) + list(m.scalar_dependencies)
         missing = [d.name for d in deps if d.required and d.value is None]
+        if diagnostics is not None:
+            for v in m.diagnostic_variables:
+                v.save = v.output_name in diagnostics or v.part_of_state
         if not m.start() or missing:
             raise RuntimeError(f"FABM model {yaml_path} cannot start; unlinked required dependencies: {missing}; "
                                f"FABM says: {pyfabm.getError()}")
@@ -72,8 +75,13 @@ class Biology:
     def step(self, c, t_years, nsub, vflux=None, sample=None):
         """Increments of the interior tracers over nsub Euler substeps from c. sample(k, dt_bio) is called in substep k
         once FABM's state, sources and diagnostics all belong to the state the substep starts from."""
-        m = self.model
         self.set_interior(c)
+        self.advance(t_years, nsub, vflux, sample)
+        return [new - old for new, old in zip(self.get_interior(), c)]
+
+    def advance(self, t_years, nsub, vflux=None, sample=None):
+        """Advance the state already linked to FABM; used by transport that reads the increment directly."""
+        m = self.model
         states = (m.interior_state, m.surface_state, m.bottom_state)
         for k in range(nsub):
             t = t_years + k * self.dt_bio / SECONDS_PER_YEAR
@@ -90,7 +98,6 @@ class Biology:
                 vflux.apply(m.interior_state, t, self.dt_bio)
             for s, src in zip(states, self._sources):
                 s += self.dt_bio * src
-        return [new - old for new, old in zip(self.get_interior(), c)]
 
     def conserved_totals(self):
         """(long_name, units, total, mean) of the model's current state. Recomputes FABM diagnostics (calls get_sources),

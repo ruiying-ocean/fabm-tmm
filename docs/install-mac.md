@@ -1,5 +1,8 @@
 # Installing fabm-tmm on macOS
 
+The steps below set up the original TMM backend. The optional [C++ backend](cpp-transport.md) needs FABM,
+mpi4py and the scientific Python/file-reading packages, but does not need the TMM/PETSc setup in steps 1–2.
+
 ```sh
 ENV=$HOME/.local/share/mamba/envs/fabm-tmm; PY=$ENV/bin/python
 # 1. environment (mamba 2 has no --clone, use conda); source env has tmm4py, petsc4py, mpich, gfortran
@@ -53,3 +56,9 @@ On HALI (or any other machine), apply it to a clean copy of TMM at 336fdc1 and b
 as in step 2 (no `codesign` on Linux). Replace the `libtmm.so` that tmm4py's extension actually loads, keeping the original as
 `libtmm.so.orig`: `ldd $(python -c "import tmm4py.tmm4py_core as m; print(m.__file__)") | grep libtmm` shows it.
 On this Mac the original is kept as `$ENV/lib/libtmm.so.orig`.
+
+## C++ transport without tmm4py
+
+`./dev_rebuild.sh` also builds the C++ transport library. Select `transport: cpp` in the run YAML to use it;
+this mode does not require the TMM library, PETSc or Numba. The original `transport: tmm` remains the default.
+See [C++ transport](cpp-transport.md) for the build command, supported inputs and validation.

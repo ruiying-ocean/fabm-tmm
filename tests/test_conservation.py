@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 import xarray as xr
 from helpers import serial_columns, toy_grid
 
@@ -26,9 +27,10 @@ def test_repair_removes_negatives_and_keeps_content():
     assert abs(content(cols, c) - before)[0] < 1e-14 * before[0]
 
 
-def test_repair_same_on_1_and_3_ranks(mpiexec, tmp_path):
-    one = mpiexec(1, MPI_CONSERVATION, tmp_path / "a").stdout
-    three = mpiexec(3, MPI_CONSERVATION, tmp_path / "b").stdout
+@pytest.mark.parametrize("transport", ["tmm", "cpp"])
+def test_repair_same_on_1_and_3_ranks(mpiexec, tmp_path, transport):
+    one = mpiexec(1, MPI_CONSERVATION, tmp_path / "a", transport).stdout
+    three = mpiexec(3, MPI_CONSERVATION, tmp_path / "b", transport).stdout
     result = lambda out: [x for x in out.splitlines() if x.startswith("RESULT ")]
     assert len(result(one)) == 1 and result(one) == result(three)
 

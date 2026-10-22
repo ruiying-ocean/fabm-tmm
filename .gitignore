@@ -4,6 +4,7 @@
 prepared/
 runs/
 src/fabmtmm/libfabm_*
+src/fabmtmm/libtmm_cpp.*
 .dev-build/
 setup.cfg
 __pycache__/

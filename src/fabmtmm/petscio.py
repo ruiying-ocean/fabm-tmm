@@ -30,17 +30,26 @@ def write_mat(path, A):
         A.data.astype(">f8").tofile(f)
 
 
-def read_mat(path):
+def read_mat(path, rows=None):
     with open(path, "rb") as f:
         header = _read(f, ">i4", 4, path)
         _check_classid(header, MAT_CLASSID, path)
         M, N, nnz = (int(x) for x in header[1:])
         rowlens = _read(f, ">i4", M, path)
-        indices = _read(f, ">i4", nnz, path)
-        values = _read(f, ">f8", nnz, path)
+        start, stop = (0, M) if rows is None else rows
+        if not 0 <= start <= stop <= M:
+            raise ValueError(f"{path}: row interval {rows} outside matrix with {M} rows")
+        skip = int(rowlens[:start].sum())
+        count = int(rowlens[start:stop].sum())
+        offset = f.tell()
+        f.seek(offset + 4 * skip)
+        indices = _read(f, ">i4", count, path)
+        f.seek(offset + 4 * nnz + 8 * skip)
+        values = _read(f, ">f8", count, path)
+        rowlens = rowlens[start:stop]
     indptr = np.concatenate([[0], np.cumsum(rowlens)])
     return scipy.sparse.csr_array(
-        (values.astype(float), indices.astype(np.int32), indptr), shape=(M, N)
+        (values.astype(float), indices.astype(np.int32), indptr), shape=(stop - start, N)
     )
 
 

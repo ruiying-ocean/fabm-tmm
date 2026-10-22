@@ -1,4 +1,4 @@
-"""One run segment: tmm4py transport, FABM biology as tmm4py's external forcing, conservative repair, output."""
+"""One run segment: TMM or C++ transport, FABM biology, conservative repair, output."""
 from __future__ import annotations
 
 import logging
@@ -31,6 +31,7 @@ class RunConfig:
     initial_state: str | None = None  # NetCDF with <instance>_<var> on the grid; other tracers keep FABM's values
     output_diagnostics: list = field(default_factory=list)
     block_transport: bool = True  # -tmm_block_transport: all tracers in one product (patched libtmm; others ignore it)
+    transport: str = "tmm"  # "cpp" uses the batched C++ core without tmm4py or PETSc
 
     @classmethod
     def from_yaml(cls, path):
@@ -64,8 +65,9 @@ def _input(spec, base, grid, columns):
 def run(config, output, years, days=0, restart=None, save_restart=None, interval_days=30):
     """Run 360*years + days days from t = 0 or from `restart`; means of each interval go to `output`. One run per process."""
     from mpi4py import MPI
-    from petsc4py import PETSc
 
+    if config.transport not in ("tmm", "cpp"):
+        raise ValueError(f"unknown transport {config.transport!r}; choose 'tmm' or 'cpp'")
     comm = MPI.COMM_WORLD
     prepared = read_prepared(config.circulation)
     grid = prepared.grid
@@ -79,31 +81,43 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     if restart is not None:  # before tmm4py starts: a mismatched restart is refused at once on every rank
         t0, interior, horizontal = read_restart(restart, prepared)
 
-    opts = PETSc.Options()
-    for k, v in {**prepared.tmm_options(), "-external_forcing": None, "-deltat_clock": prepared.dt / SECONDS_PER_YEAR,
-                 "-t0": t0, "-iter0": 0, "-max_steps": nsteps, "-tmm_block_transport": config.block_transport}.items():
-        opts.setValue(k[1:], v)
-    import tmm4py
+    if config.transport == "cpp":
+        from .cpp_transport import CppTransport, profile_config
 
-    cwd = os.getcwd()
-    os.chdir(prepared.path)  # -use_profiles reads gStartIndices.bin/gEndIndices.bin from the working directory
-    try:
-        iter0, _, time0, dt = tmm4py.initialize()
-    finally:
-        os.chdir(cwd)
-    columns = LocalColumns(grid, tmm4py.getProfileConfig(), comm)
+        iter0, time0, dt = 0, t0, prepared.dt / SECONDS_PER_YEAR
+        profiles = profile_config(grid, comm)
+    else:
+        from petsc4py import PETSc
+
+        opts = PETSc.Options()
+        for k, v in {**prepared.tmm_options(), "-external_forcing": None, "-deltat_clock": prepared.dt / SECONDS_PER_YEAR,
+                     "-t0": t0, "-iter0": 0, "-max_steps": nsteps, "-tmm_block_transport": config.block_transport}.items():
+            opts.setValue(k[1:], v)
+        import tmm4py
+
+        cwd = os.getcwd()
+        os.chdir(prepared.path)  # -use_profiles reads the index files from the working directory
+        try:
+            iter0, _, time0, dt = tmm4py.initialize()
+        finally:
+            os.chdir(cwd)
+        profiles = tmm4py.getProfileConfig()
+    columns = LocalColumns(grid, profiles, comm)
     inputs = {name: _input(spec, config.circulation, grid, columns) for name, spec in config.inputs.items()}
     nsub = config.biology_substeps
-    biology = Biology(config.fabm_yaml, columns, inputs, prepared.dt / nsub)
+    biology = Biology(config.fabm_yaml, columns, inputs, prepared.dt / nsub, diagnostics=config.output_diagnostics)
     vflux = None
     if config.virtual_flux:
         path, variable = parse_input_spec(config.virtual_flux, config.circulation)
         vflux = VirtualFlux(InputField.load(path, variable, grid, columns, "horizontal"), biology, columns)
 
-    opts.setValue("numtracers", len(biology.interior_names))
-    state = tmm4py.TMMState()
-    state.create()
-    state.setFromOptions(prefix="", doOutput=False)
+    if config.transport == "cpp":
+        state = CppTransport(prepared, columns, len(biology.interior_names))
+    else:
+        opts.setValue("numtracers", len(biology.interior_names))
+        state = tmm4py.TMMState()
+        state.create()
+        state.setFromOptions(prefix="", doOutput=False)
 
     failed = []
 
@@ -118,9 +132,10 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
         except Exception as e:  # tmm4py prints and ignores exceptions raised in callbacks; re-raised after forcingUpdate
             failed.append(e)
 
-    state.setIniExternalForcingFunction(lambda *args: None)  # tmm4py requires all three
-    state.setCalcExternalForcingFunction(calc)
-    state.setFinExternalForcingFunction(lambda *args: None)
+    if config.transport == "tmm":
+        state.setIniExternalForcingFunction(lambda *args: None)  # tmm4py requires all three
+        state.setCalcExternalForcingFunction(calc)
+        state.setFinExternalForcingFunction(lambda *args: None)
 
     p0 = grid.column_start[columns.first_column]
     points = slice(p0, p0 + columns.npoint)
@@ -157,13 +172,19 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     start = time.time()
     for i in range(1, nsteps + 1):
         tc, tf, Iter = time0 + (i - 1) * dt, time0 + i * dt, iter0 + i - 1
-        tmm4py.updateTMs(tc)
-        state.forcingUpdate(tc, Iter, i)  # biology: qef = c_bio - c
-        if failed:
-            raise failed[0]
-        state.timeStep(tc, Iter, i)  # c = Ai (Ae c + qef)
-        repair(state.c, biology, columns)
-        state.timeStepPost(tf, Iter, i)
+        if config.transport == "cpp":
+            state.begin(m.interior_state)
+            biology.advance(tc, nsub, vflux, sample)
+            state.step(tc, m.interior_state)
+            state.repair(biology)
+        else:
+            tmm4py.updateTMs(tc)
+            state.forcingUpdate(tc, Iter, i)  # biology: qef = c_bio - c
+            if failed:
+                raise failed[0]
+            state.timeStep(tc, Iter, i)  # c = Ai (Ae c + qef)
+            repair(state.c, biology, columns)
+            state.timeStepPost(tf, Iter, i)
         if writer.flush_if_due(tf):
             biology.set_interior(state.c)  # FABM holds repair's clipped, not yet rescaled values
             log_totals(biology)

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import netCDF4
 import numpy as np
+import pytest
 import xarray as xr
 import yaml
 from helpers import conservative_operator, toy_grid
@@ -64,9 +65,12 @@ def test_passive_content_conserved(mpiexec, tmp_path):
         assert len(ds["time"]) == 12  # 30-day means
 
 
-def test_1_and_3_ranks_agree(mpiexec, tmp_path):
+@pytest.mark.parametrize("transport", ["tmm", "cpp"])
+def test_1_and_3_ranks_agree(mpiexec, tmp_path, transport):
     for n in (1, 3):
         passive_setup(tmp_path / str(n))
+        cfg = tmp_path / str(n) / "run_passive.yaml"
+        cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": transport}))
         cli(mpiexec, n, "run", tmp_path / str(n) / "run_passive.yaml", tmp_path / str(n) / "out.nc", "--days", 90,
             "--save-restart", tmp_path / str(n) / "r.nc")
     _, one = restart_fields(tmp_path / "1/r.nc")
@@ -94,9 +98,12 @@ def test_restart_from_other_step_refused(mpiexec, tmp_path):
     assert r.returncode != 0 and "transport_timestep" in r.stderr
 
 
-def test_biology_error_stops_run(mpiexec, tmp_path):
+@pytest.mark.parametrize("transport", ["tmm", "cpp"])
+def test_biology_error_stops_run(mpiexec, tmp_path, transport):
     # tmm4py ignores exceptions raised in its callbacks: the run must still stop, on every rank
     passive_setup(tmp_path)
+    cfg = tmp_path / "run_passive.yaml"
+    cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": transport}))
     shutil.copy(DATA / "sinking.yaml", tmp_path / "passive.yaml")
     r = cli(mpiexec, 3, "run", tmp_path / "run_passive.yaml", tmp_path / "out.nc", "--days", 1, ok=False)
     assert r.returncode != 0 and "vertical movement" in r.stderr
@@ -133,10 +140,12 @@ def planktom_setup(work, planktom_dir, files=False, months=1):
     return cfg
 
 
-def test_planktom_restart_chain(mpiexec, tmp_path, planktom_dir):
+@pytest.mark.parametrize("transport", ["tmm", "cpp"])
+def test_planktom_restart_chain(mpiexec, tmp_path, planktom_dir, transport):
     # 3 + 3 steps of 8 h joined by a restart equal 6 steps in one run, interior and bottom (sediment) state alike.
     # The second segment reads the restart on 3 ranks (3/1/3 columns), so the restart slicing is tested too.
     cfg = planktom_setup(tmp_path, planktom_dir)
+    cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": transport}))
     cli(mpiexec, 1, "run", cfg, tmp_path / "a.nc", "--days", 1, "--save-restart", tmp_path / "r1.nc")
     cli(mpiexec, 3, "run", cfg, tmp_path / "b.nc", "--days", 1, "--restart", tmp_path / "r1.nc", "--save-restart", tmp_path / "r2.nc")
     cli(mpiexec, 1, "run", cfg, tmp_path / "c.nc", "--days", 2, "--save-restart", tmp_path / "rc.nc")
@@ -205,3 +214,19 @@ def test_block_transport_equals_per_tracer_transport(mpiexec, tmp_path, planktom
     assert max_rel_diff(runs[True][2], runs[False][2]) <= 1e-12
     assert len(runs[True][1]) == len(runs[False][1]) > 0
     assert np.allclose(runs[True][1], runs[False][1], rtol=1e-14, atol=0.0)
+
+
+@pytest.mark.parametrize("substeps", [1, 2])
+def test_cpp_run_matches_tmm(mpiexec, tmp_path, planktom_dir, substeps):
+    results = {}
+    for transport in ("tmm", "cpp"):
+        work = tmp_path / transport
+        cfg = planktom_setup(work, planktom_dir, files=True, months=12)
+        cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": transport,
+                                       "biology_substeps": substeps, "output_diagnostics": ["total_carbon"]}))
+        cli(mpiexec, 3, "run", cfg, work / "out.nc", "--days", 32, "--interval-days", 16,
+            "--save-restart", work / "r.nc")
+        results[transport] = restart_fields(work / "r.nc")[1]
+    assert max_rel_diff(results["cpp"], results["tmm"]) < 1e-11
+    with xr.open_dataset(tmp_path / "cpp/out.nc") as cpp, xr.open_dataset(tmp_path / "tmm/out.nc") as tmm:
+        xr.testing.assert_allclose(cpp, tmm, rtol=2e-7, atol=0.0)

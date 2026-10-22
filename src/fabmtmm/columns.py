@@ -48,5 +48,25 @@ class LocalColumns:
         return np.add.reduceat(np.asarray(values, dtype=float), self._starts, axis=1)
 
     def global_column_sums(self, per_column):
-        parts = self.comm.allgather(np.ascontiguousarray(per_column, dtype=float))
-        return np.concatenate(parts, axis=1).sum(axis=1)  # ranks are in global column order
+        values = np.ascontiguousarray(per_column, dtype=float)
+        if self.comm.size == 1:
+            return values.sum(axis=1)
+        from mpi4py import MPI
+
+        if not hasattr(self, "_sum_counts"):
+            counts = self.comm.gather(self.ncol, root=0)
+            self._sum_counts = np.array(counts, dtype=np.int64) if counts is not None else None
+        nfield = values.shape[0]
+        if self.comm.rank == 0:
+            received = np.empty((self._sum_counts.sum(), nfield))
+            target = (received, self._sum_counts * nfield, None, MPI.DOUBLE)
+        else:
+            target = None
+        self.comm.Gatherv(np.ascontiguousarray(values.T), target, root=0)
+        if self.comm.rank == 0:
+            # Contiguous rows keep NumPy's original summation order, independent of the rank count.
+            total = np.ascontiguousarray(received.T).sum(axis=1)
+        else:
+            total = np.empty(nfield)
+        self.comm.Bcast(total, root=0)
+        return total
