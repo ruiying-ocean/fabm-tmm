@@ -50,4 +50,4 @@ parts = comm.gather(c[0], root=0)
 if comm.rank == 0:
     out = np.concatenate(parts)
     assert out.min() >= 0
-    print(out.tobytes().hex())
+    print("RESULT", out.tobytes().hex(), flush=True)  # tmm4py output can interleave, so tag the line
