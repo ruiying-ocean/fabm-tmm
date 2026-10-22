@@ -7,8 +7,10 @@ ENV=$HOME/.local/share/mamba/envs/fabm-tmm; PY=$ENV/bin/python
 ~/miniforge3/bin/mamba install -y -p $ENV -c conda-forge mpi4py scipy xarray pyyaml pytest cmake setuptools_scm
 $PY -m pip install -e ~/OCIM
 
-# 2. libtmm.so: the cloned tmm4py_core .so needs it and none ships with the env
+# 2. libtmm.so: the cloned tmm4py_core .so needs it and none ships with the env;
+#    built with the block-transport patch (see below; ~/tmm-official is Samar's main @336fdc1)
 B=$(mktemp -d) && cp -r ~/tmm-official/. $B && cd $B
+git checkout main && git apply ~/tmm-patches/0001-Optional-block-transport-one-MAIJ-product-for-all-tr.patch
 env PATH=$ENV/bin:$PATH PETSC_DIR=$ENV make
 cp build/libtmm.so $ENV/lib/
 T=$(ls $ENV/lib/python3.11/site-packages/tmm4py/tmm4py_core*.so)
@@ -31,3 +33,23 @@ $PY -m pytest tests -q
 ```
 
 Rerun `./dev_rebuild.sh` after any `pip install -e .`, which replaces the library with one without the uea models.
+
+## Block transport (patched libtmm)
+
+TMM transports one tracer at a time: per step, two sparse products per tracer, which read the transport
+matrices 2 × 43 times for PlankTOM. A small local patch to TMM's C core adds the runtime option
+`-tmm_block_transport`: all tracers are packed into one interleaved vector and transported with one product by
+PETSc's multi-component wrappers (MAIJ) of `Ae` and `Ai`. UVic PlankTOM, 30 days on 4 ranks: transport products
+7.3 → 2.4 s, main loop 20.5 → 16.8 s; restarts agree to 1e-13 relative (not bitwise: the sums run in another order).
+`run.py` sets the option unless the run configuration says `block_transport: false`. A libtmm without the patch
+ignores it (PETSc then lists it as an unused option at the end of the run), and
+`tests/test_run.py::test_block_transport_equals_per_tracer_transport` fails, saying so.
+
+The patch lives only in `~/tmm-patches/` (local branch `block-transport` of `~/tmm-official`, never pushed): TMM's
+README asks people not to re-post its code, so neither the patch nor any TMM code is in this repository.
+
+On HALI (or any other machine), copy the patch privately (`scp ~/tmm-patches/0001-*.patch hali:tmm-patches/`), apply
+it to a clean copy of the same TMM version, and build with that environment's PETSc as in step 2 (no `codesign`
+on Linux). Replace the `libtmm.so` that tmm4py's extension actually loads, keeping the original as
+`libtmm.so.orig`: `ldd $(python -c "import tmm4py.tmm4py_core as m; print(m.__file__)") | grep libtmm` shows it.
+On this Mac the original is kept as `$ENV/lib/libtmm.so.orig`.

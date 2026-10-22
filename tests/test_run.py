@@ -14,10 +14,11 @@ from fabmtmm.prepared import write_prepared
 DATA = Path(__file__).parent / "data"
 
 
-def prepare(directory, dt=28800.0):
+def prepare(directory, dt=28800.0, months=1):
     g = toy_grid()
-    Ae, Ai = ocim_step_matrices(conservative_operator(g, 0), np.repeat(np.arange(g.ncol), g.column_length), g.volume, dt)
-    write_prepared(directory, g, [Ae], [Ai], dt, "toy", None)
+    Ae, Ai = zip(*(ocim_step_matrices(conservative_operator(g, m), np.repeat(np.arange(g.ncol), g.column_length), g.volume, dt)
+                   for m in range(months)))
+    write_prepared(directory, g, Ae, Ai, dt, "toy", None)
     return g
 
 
@@ -112,10 +113,10 @@ PLANKTOM_INPUTS = {"temperature": 15.0, "practical_salinity": 35.0, "wind_speed"
                    "dust/dust_deposition_flux": 1e-10, "iron/coastal_sediment_fraction": 0.01}
 
 
-def planktom_setup(work, planktom_dir, files=False):
+def planktom_setup(work, planktom_dir, files=False, months=1):
     """Closed PlankTOM on the toy circulation with constant inputs; with files=True, three of them come from
     prepared/forcing.nc: monthly interior, monthly horizontal and static interior."""
-    g = prepare(work / "prepared")
+    g = prepare(work / "prepared", months=months)
     inputs = dict(PLANKTOM_INPUTS)
     if files:
         dims = {"time": 12, "z": g.nz, "lat": g.lat.size, "lon": g.lon.size}
@@ -186,3 +187,21 @@ def test_substep_means_take_tracers_once_per_transport_step(mpiexec, tmp_path):
         det = g.to_points(np.ma.filled(ds["npzd_det"][0], np.nan))
     assert np.allclose(det, 4.5, rtol=2e-7, atol=0.0)  # the configured initial value
     assert np.abs(g.to_points(fields["npzd_det"]) - 4.5).max() > 1e-3  # the biology did change it
+
+
+def test_block_transport_equals_per_tracer_transport(mpiexec, tmp_path, planktom_dir):
+    # TMM's block transport (one MAIJ product for all 43 tracers) against its per-tracer loop, on 3 ranks with
+    # 12 different monthly matrices, so the wrappers must follow TMM's in-place interpolation of Ae and Ai
+    runs = {}
+    for block in (True, False):
+        cfg = planktom_setup(tmp_path / str(block), planktom_dir, months=12)
+        cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "block_transport": block}))
+        r = cli(mpiexec, 3, "run", cfg, tmp_path / str(block) / "m.nc", "--days", 2, "--interval-days", 1,
+                "--save-restart", tmp_path / str(block) / "r.nc")
+        totals = [float(line.split(": ")[2].split()[0]) for line in r.stderr.splitlines() if line.startswith("INFO:root:  total")]
+        runs[block] = r.stdout, totals, restart_fields(tmp_path / str(block) / "r.nc")[1]
+    assert "Block transport of 43 tracers" in runs[True][0], "libtmm.so lacks block transport: see docs/install-mac.md"
+    assert "Block transport" not in runs[False][0]
+    assert max_rel_diff(runs[True][2], runs[False][2]) <= 1e-12
+    assert len(runs[True][1]) == len(runs[False][1]) > 0
+    assert np.allclose(runs[True][1], runs[False][1], rtol=1e-14, atol=0.0)

@@ -30,6 +30,7 @@ class RunConfig:
     virtual_flux: str | None = None  # "path:variable" of precipitation minus evaporation (m s-1)
     initial_state: str | None = None  # NetCDF with <instance>_<var> on the grid; other tracers keep FABM's values
     output_diagnostics: list = field(default_factory=list)
+    block_transport: bool = True  # -tmm_block_transport: all tracers in one product (patched libtmm; others ignore it)
 
     @classmethod
     def from_yaml(cls, path):
@@ -80,7 +81,7 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
 
     opts = PETSc.Options()
     for k, v in {**prepared.tmm_options(), "-external_forcing": None, "-deltat_clock": prepared.dt / SECONDS_PER_YEAR,
-                 "-t0": t0, "-iter0": 0, "-max_steps": nsteps}.items():
+                 "-t0": t0, "-iter0": 0, "-max_steps": nsteps, "-tmm_block_transport": config.block_transport}.items():
         opts.setValue(k[1:], v)
     import tmm4py
 
