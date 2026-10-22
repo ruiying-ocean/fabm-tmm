@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import scipy.io
 import scipy.sparse
+import scipy.sparse.linalg
 import xarray as xr
 
 from fabmtmm.convert_khatiwala import convert_khatiwala
@@ -13,6 +14,12 @@ from helpers import conservative_operator, toy_grid
 
 UVIC = Path(os.environ.get("FABMTMM_UVIC", Path.home() / "fabmos/UVicOSUpicdefault"))
 YEAR = 365.25 * 86400
+
+
+def toy_aimp(g):
+    """Non-symmetric, volume-conserving implicit step in prepared order."""
+    TR = conservative_operator(g, 1)
+    return (scipy.sparse.identity(g.npoint) + 0.2 / abs(TR.diagonal()).max() * TR).tocsr()
 
 
 def toy_package(tmp_path, relax=0, **switches):
@@ -41,10 +48,10 @@ def toy_package(tmp_path, relax=0, **switches):
     savemat("Matrix1/Data/profile_data.mat", Ir_pre=(order + 1.0)[None])
     inv = np.argsort(order)  # prepared -> TMM order
     Aexp = (conservative_operator(g, 0) / YEAR)[inv][:, inv]
-    I = scipy.sparse.identity(g.npoint, format="csc")
+    Aimp = scipy.sparse.csc_matrix(toy_aimp(g)[inv][:, inv])
     for m in range(12):
-        savemat(f"Matrix1/TMs/matrix_nocorrection_{m + 1:02d}.mat", Aexp=scipy.sparse.csc_matrix(Aexp), Aimp=I)
-    savemat("Matrix1/TMs/matrix_nocorrection_annualmean.mat", Aexpms=scipy.sparse.csc_matrix(Aexp), Aimpms=I)
+        savemat(f"Matrix1/TMs/matrix_nocorrection_{m + 1:02d}.mat", Aexp=scipy.sparse.csc_matrix(Aexp), Aimp=Aimp)
+    savemat("Matrix1/TMs/matrix_nocorrection_annualmean.mat", Aexpms=scipy.sparse.csc_matrix(Aexp), Aimpms=Aimp)
     rng = np.random.default_rng(1)
     t3 = lambda: rng.uniform(1, 30, (12, nz, ny, nx)).transpose(3, 2, 1, 0)
     t2 = lambda: rng.uniform(0, 1e-8, (12, ny, nx)).transpose(2, 1, 0)
@@ -70,9 +77,10 @@ def test_refuses_unsupported_switches(tmp_path, switch):
         convert_khatiwala(pkg, tmp_path / "out")
 
 
-def test_step_not_multiple_of_online_step(tmp_path):
+@pytest.mark.parametrize("dt", [10000.0, 40000.0])
+def test_step_not_multiple_of_online_step(tmp_path, dt):
     with pytest.raises(ValueError, match="multiple"):
-        convert_khatiwala(toy_package(tmp_path), tmp_path / "out", dt=10000.0)
+        convert_khatiwala(toy_package(tmp_path), tmp_path / "out", dt=dt)
 
 
 @pytest.mark.parametrize("relax,periodic", [(0, True), (0, False), (86400.0 * 30, True)])
@@ -98,4 +106,34 @@ def test_toy_ordering_and_values(tmp_path):
 def test_uvic(tmp_path):
     convert_khatiwala(UVIC, tmp_path, 28800.0)
     p = read_prepared(tmp_path); assert p.grid.npoint == 87307 and p.n_matrices == 12
-    assert check_prepared(tmp_path)["Ae_mass"] < 1e-9
+    chk = check_prepared(tmp_path)
+    assert chk["Ae_mass"] < 1e-9 and chk["Ai_mass"] < 1e-12
+
+
+@pytest.mark.parametrize("dt,periodic", [(28800.0, True), (57600.0, True), (86400.0, False)])
+def test_toy_Ai_is_power_of_prepared_Aimp(tmp_path, dt, periodic):
+    from fabmtmm.petscio import read_mat
+    convert_khatiwala(toy_package(tmp_path), tmp_path / "out", dt=dt, periodic=periodic)
+    expect = scipy.sparse.linalg.matrix_power(toy_aimp(toy_grid()), round(dt / 28800.0))
+    got = read_mat(tmp_path / "out" / ("Ai_00" if periodic else "Ai"))
+    assert abs(got - expect).max() < 1e-13
+    Ae = read_mat(tmp_path / "out" / ("Ae_00" if periodic else "Ae"))  # mass check cannot see a column permutation
+    g = toy_grid()
+    assert abs(Ae - (scipy.sparse.identity(g.npoint) + dt / YEAR * conservative_operator(g, 0))).max() < 1e-13
+    assert check_prepared(tmp_path / "out")["Ai_mass"] < 1e-13
+
+
+@pytest.mark.parametrize("relax", [0, 86400.0 * 30])
+def test_toy_pe_hand_calculation(tmp_path, relax):
+    pkg = toy_package(tmp_path, relax=relax)
+    convert_khatiwala(pkg, tmp_path / "out", dt=28800.0)
+    f = xr.open_dataset(tmp_path / "out/forcing.nc"); g = toy_grid(); wet = g.nwet > 0
+    if relax:
+        S0 = scipy.io.loadmat(pkg / "GCM/Salt_gcm.mat")["Sgcm"].transpose(3, 2, 1, 0)[:, 0]
+        Sr = scipy.io.loadmat(pkg / "GCM/FreshWaterForcing_gcm.mat")["Srelaxgcm"].transpose(2, 1, 0)
+        raw = (1 - Sr / S0) * 10.0 / relax  # top layer is 10 m thick
+    else:
+        raw = -scipy.io.loadmat(pkg / "GCM/FreshWaterForcing_gcm.mat")["EmPgcm"].transpose(2, 1, 0)
+    area = np.zeros(wet.shape); area[wet] = g.area
+    expect = raw - (raw.mean(0) * area).sum() / area.sum()
+    assert np.allclose(f.pe.values[:, wet], expect[:, wet], rtol=1e-12, atol=1e-20)
