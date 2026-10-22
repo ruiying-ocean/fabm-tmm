@@ -87,8 +87,8 @@ def test_add_public_forcing_climatology_and_units(tmp_path):
     for y in range(1990, 2022):
         for m in range(1, 13):
             v = 9999.0 if y in (1990, 2021) else m * 1e-12
-            ds = xr.Dataset({n: (("time", "lat", "lon"), np.full((1, mla.size, mlo.size), v * (1 if n == "DUDP001" else 0)))
-                             for n in [f"DUDP00{k}" for k in range(1, 6)] + [f"DUWT00{k}" for k in range(1, 6)]},
+            ds = xr.Dataset({n: (("time", "lat", "lon"), np.full((1, mla.size, mlo.size), v * (k + 1)))
+                             for k, n in enumerate([f"DUDP00{k}" for k in range(1, 6)] + [f"DUWT00{k}" for k in range(1, 6)])},
                             coords={"time": pd.to_datetime([f"{y}-{m:02d}-01"]), "lat": mla, "lon": mlo})
             ds.to_netcdf(tmp_path / "merra2" / f"MERRA2_400.tavgM_2d_adg_Nx.{y}{m:02d}.nc4")
     add_public_forcing(tmp_path / "p", tmp_path / "era5", tmp_path / "merra2")
@@ -98,7 +98,22 @@ def test_add_public_forcing_climatology_and_units(tmp_path):
     assert np.allclose(f.wind_speed.values[:, wet], (5.0 + np.arange(12))[:, None])
     assert np.allclose(f.shortwave.values[:, wet], (100.0 + np.arange(12) / 86400)[:, None])  # J m-2 per day -> W m-2
     assert np.isnan(f.wind_speed.values[:, ~wet]).all()
-    assert np.allclose(f.dust_deposition_flux.values[:, wet], (1e-12 * np.arange(1, 13))[:, None])
-    ice = f.ice_area_fraction.values[:, wet]  # NaN (land) in the source counts as 0 ice
-    assert np.isfinite(ice).all() and ice.min() >= 0
+    assert np.allclose(f.dust_deposition_flux.values[:, wet], (55e-12 * np.arange(1, 13))[:, None])  # 1+2+...+10 times m
+    # land (NaN) in the source is missing, not zero ice: the half-land coastal cell keeps the ocean value
+    assert np.allclose(f.ice_area_fraction.values[:, wet], np.minimum(0.1 + np.arange(12), 1.0)[:, None])
     assert f.wind_speed.attrs["license"] == "CC-BY 4.0" and "ERA5" in f.wind_speed.attrs["source"]
+
+
+def test_climatology_rejects_missing_month():
+    import pandas as pd
+    import pytest
+    import xarray as xr
+
+    from fabmtmm.forcing_ocim import monthly_climatology
+
+    time = pd.date_range("1991-01-01", "2020-12-01", freq="MS") + pd.Timedelta(days=14)
+    da = xr.DataArray(np.ones((time.size, 2, 2)), dims=("valid_time", "latitude", "longitude"), coords={"valid_time": time})
+    assert monthly_climatology(da).shape == (12, 2, 2)
+    short = da.isel(valid_time=~((time.year == 2005) & (time.month == 7)))
+    with pytest.raises(ValueError, match=r"TESTSRC.*\{7: 29\}"):
+        monthly_climatology(short, source="TESTSRC")
