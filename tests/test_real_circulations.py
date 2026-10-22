@@ -47,6 +47,7 @@ def dye_run(mpiexec, tmp_path, prepared, extra=""):
     neg = (g.volume * np.minimum(first, 0)).sum() / (g.volume * c0).sum()
     print(f"\n{prepared.name}: 1 year on 4 ranks took {seconds:.0f} s; content drift {drift:.2e}; first step makes "
           f"{-neg:.2e} of the content as negative mass (min {first.min():.2e}); final min {c1.min():.2e}", file=sys.stderr)
+    assert np.nanmin(c1) >= 0, f"the run's final state has negative values ({np.nanmin(c1):.2e}): repair did not run"
     assert neg < 0, "no undershoot in the first step: the repair was not exercised"
     return drift
 
