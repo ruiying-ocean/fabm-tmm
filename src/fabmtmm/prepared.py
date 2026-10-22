@@ -1,0 +1,166 @@
+"""The prepared circulation: grid, transport matrices and optional forcing in one directory."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import scipy.sparse
+import xarray as xr
+
+from .petscio import read_mat, write_int_list, write_mat, write_raw_doubles
+
+SECONDS_PER_YEAR = 360 * 86400
+
+
+@dataclass
+class PreparedGrid:
+    lon: np.ndarray
+    lat: np.ndarray
+    z_interface: np.ndarray  # m, positive down
+    nwet: np.ndarray  # (ny, nx)
+    area: np.ndarray  # (ncol,) m2
+    dz: np.ndarray  # (npoint,) m
+    volume: np.ndarray  # (npoint,) m3
+
+    @property
+    def nz(self):
+        return self.z_interface.size - 1
+
+    @property
+    def ncol(self):
+        return self.area.size
+
+    @property
+    def npoint(self):
+        return self.dz.size
+
+    @property
+    def column_j(self):  # per point
+        return np.repeat(np.nonzero(self.nwet > 0)[0], self.column_length)
+
+    @property
+    def column_i(self):
+        return np.repeat(np.nonzero(self.nwet > 0)[1], self.column_length)
+
+    @property
+    def column_length(self):
+        return self.nwet[self.nwet > 0].astype(int)
+
+    @property
+    def column_start(self):
+        return np.cumsum(self.column_length) - self.column_length
+
+    @property
+    def point_k(self):
+        return np.arange(self.npoint) - np.repeat(self.column_start, self.column_length)
+
+    @property
+    def depth(self):
+        top = np.cumsum(self.dz) - self.dz
+        top = top - np.repeat(top[self.column_start], self.column_length)
+        return top + self.dz / 2
+
+    @property
+    def bottom_depth(self):
+        return np.add.reduceat(self.dz, self.column_start)
+
+    def to_points(self, field):
+        return np.asarray(field)[self.point_k, self.column_j, self.column_i]
+
+    def to_columns(self, field):
+        return np.asarray(field)[self.nwet > 0]
+
+    def from_points(self, values):
+        out = np.full((self.nz,) + self.nwet.shape, np.nan)
+        out[self.point_k, self.column_j, self.column_i] = values
+        return out
+
+    def from_columns(self, values):
+        out = np.full(self.nwet.shape, np.nan)
+        out[self.nwet > 0] = values
+        return out
+
+
+@dataclass
+class PreparedCirculation:
+    path: Path
+    grid: PreparedGrid
+    dt: float
+    n_matrices: int
+    source: str
+
+    def tmm_options(self):
+        d = str(self.path.resolve())
+        suffix = "_" if self.n_matrices == 12 else ""
+        opts = {"-use_profiles": None, "-me": f"{d}/Ae{suffix}", "-mi": f"{d}/Ai{suffix}"}
+        if self.n_matrices == 12:
+            opts.update({
+                "-periodic_matrix": None,
+                "-matrix_cycle_period": "1.0",
+                "-matrix_num_per_period": "12",
+                "-matrix_periodic_times_file": f"{d}/periodic_times.bin",
+            })
+        return opts
+
+
+def _names(base, n):
+    return [base] if n == 1 else [f"{base}_{m:02d}" for m in range(n)]
+
+
+def write_prepared(directory, grid, Ae, Ai, dt, source, forcing):
+    if len(Ae) != len(Ai) or len(Ae) not in (1, 12):
+        raise ValueError("need 1 (steady) or 12 (monthly) matrices each for Ae and Ai")
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    n = len(Ae)
+    xr.Dataset(
+        {
+            "nwet": (("lat", "lon"), grid.nwet.astype(np.int32)),
+            "area": (("column",), grid.area),
+            "dz": (("point",), grid.dz),
+            "volume": (("point",), grid.volume),
+        },
+        coords={"lon": grid.lon, "lat": grid.lat, "z_interface": grid.z_interface},
+        attrs={"transport_timestep": float(dt), "source": source, "n_matrices": n, "calendar": "360_day"},
+    ).to_netcdf(directory / "grid.nc")
+    for base, mats in (("Ae", Ae), ("Ai", Ai)):
+        for name, A in zip(_names(base, n), mats):
+            write_mat(directory / name, A)
+    if n == 12:
+        write_raw_doubles(directory / "periodic_times.bin", (30 * np.arange(12) + 15) / 360)
+    start = grid.column_start
+    write_int_list(directory / "gStartIndices.bin", start + 1)
+    write_int_list(directory / "gEndIndices.bin", start + grid.column_length)
+    if forcing is not None:
+        forcing.to_netcdf(directory / "forcing.nc")
+
+
+def read_prepared(directory):
+    directory = Path(directory)
+    with xr.open_dataset(directory / "grid.nc") as ds:
+        grid = PreparedGrid(
+            ds.lon.values, ds.lat.values, ds.z_interface.values, ds.nwet.values.astype(int),
+            ds.area.values, ds.dz.values, ds.volume.values,
+        )
+        return PreparedCirculation(
+            directory, grid, float(ds.attrs["transport_timestep"]), int(ds.attrs["n_matrices"]), str(ds.attrs["source"])
+        )
+
+
+def check_prepared(directory):
+    circ = read_prepared(directory)
+    v = circ.grid.volume
+    out = {}
+    for base in ("Ae", "Ai"):
+        worst = 0.0
+        for name in _names(base, circ.n_matrices):
+            A = read_mat(circ.path / name)
+            worst = max(worst, float(np.max(np.abs(A.T @ v - v)) / v.max()))
+        out[f"{base}_mass"] = worst
+    s = np.fromfile(circ.path / "gStartIndices.bin", ">i4")[1:]
+    e = np.fromfile(circ.path / "gEndIndices.bin", ">i4")[1:]
+    n = circ.grid.npoint
+    out["profiles_ok"] = float(
+        s.size == e.size == circ.grid.ncol and s[0] == 1 and e[-1] == n and np.all(s[1:] == e[:-1] + 1) and np.all(e >= s)
+    )
+    return out
