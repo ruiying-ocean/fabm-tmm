@@ -84,3 +84,15 @@ def test_sources_come_from_the_state_before_the_virtual_flux():
     surface = cols.k == 0
     for x, d0, d1 in zip(c, plain, diluted):
         assert np.allclose(d1, d0 - np.where(surface, 0.5 * x, 0.0), rtol=1e-12, atol=0.0)
+
+
+def test_set_get_interior_roundtrip_in_short_and_full_columns():
+    g = toy_grid(); cols = serial_columns(g)
+    b = Biology(DATA / "npzd.yaml", cols, {"downwelling_photosynthetic_radiative_flux": 50.0,
+                                           "surface_downwelling_photosynthetic_radiative_flux": 200.0}, 3600.0)
+    assert 1 in g.column_length and g.nz in g.column_length
+    c = [np.arange(g.npoint) * (i + 1.5) + i for i in range(len(b.interior_names))]
+    dry = ~cols.mask.astype(bool); before = np.array(b.model.interior_state)[:, dry]
+    b.set_interior(c)
+    assert all(np.array_equal(x, y) for x, y in zip(b.get_interior(), c))
+    assert np.array_equal(np.array(b.model.interior_state)[:, dry], before)  # masked layers untouched

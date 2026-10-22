@@ -1,4 +1,10 @@
 """The fabm-tmm command."""
+import os
+
+# One thread per MPI rank: BLAS/OpenMP pools inside every rank oversubscribe the cores. Set before numpy is imported.
+for _n in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_n, "1")
+
 import argparse
 import logging
 import sys

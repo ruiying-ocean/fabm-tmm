@@ -57,11 +57,10 @@ class Biology:
     def set_interior(self, c):
         if len(c) != len(self.interior_names):
             raise ValueError(f"expected {len(self.interior_names)} interior tracers, got {len(c)}")
-        for i, v in enumerate(c):
-            self.columns.to_fabm(v, out=self.model.interior_state[i])
+        self.model.interior_state[:, self.columns.k, self.columns.point_column] = np.stack(c)
 
     def get_interior(self):
-        return [self.columns.from_fabm(a) for a in self.model.interior_state]
+        return list(self.model.interior_state[:, self.columns.k, self.columns.point_column])
 
     def _update_inputs(self, t_years):
         for arr, field in self._dynamic:
