@@ -20,6 +20,8 @@ def parse_input_spec(spec, base):
     """A number gives a float; "path:variable" gives (Path, variable), relative paths taken against base."""
     if not isinstance(spec, str):
         return float(spec)
+    if ":" not in spec:
+        raise ValueError(f"input spec {spec!r} must be a number or 'path:variable'")
     path, variable = spec.rsplit(":", 1)
     return Path(base) / path, variable
 
@@ -32,19 +34,16 @@ class InputField:
 
     @classmethod
     def load(cls, path, variable, grid, columns, kind):
-        spatial = {"interior": ("z", "lat", "lon"), "horizontal": ("lat", "lon")}[kind]
-        sizes = {"z": grid.nz, "lat": len(grid.lat), "lon": len(grid.lon), "time": NMONTH}
+        spatial = {"interior": (grid.nz, len(grid.lat), len(grid.lon)), "horizontal": (len(grid.lat), len(grid.lon))}[kind]
         with xr.open_dataset(path, decode_times=False) as ds:
             if variable not in ds.variables:
                 raise KeyError(f"{path}: variable {variable!r} not found (has {sorted(ds.variables)})")
-            var = ds[variable]
-            data = var.values
-            dims = var.dims
-        has_time = dims[:1] == ("time",)
-        want = (("time",) if has_time else ()) + spatial
-        if dims != want or data.shape != tuple(sizes[d] for d in want):
-            raise ValueError(f"{path}, variable {variable!r}: dims {dims} shape {data.shape}, "
-                             f"expected dims {want} shape {tuple(sizes[d] for d in want)} (time must be 12)")
+            data = ds[variable].values
+        # dims are matched by position and size, not name (files use z/lat/lon or z/y/x)
+        has_time = data.ndim == len(spatial) + 1 and data.shape[0] == NMONTH
+        if data.shape != ((NMONTH,) if has_time else ()) + spatial:
+            raise ValueError(f"{path}, variable {variable!r}: shape {data.shape}, expected {spatial} "
+                             f"or ({NMONTH},) + {spatial} (monthly)")
         data = np.asarray(data, dtype=np.float64).reshape((-1,) + data.shape[-len(spatial):])
         if kind == "interior":
             p0 = grid.column_start[columns.first_column]
@@ -57,7 +56,10 @@ class InputField:
         if nbad:
             raise ValueError(f"{path}, variable {variable!r}: {nbad} NaN values at wet {kind} points/columns")
         values = np.stack([sel(f) for f in data])
-        return cls(values[0] if not has_time else values)
+        values = values if has_time else values[0]
+        if values.ndim == 1:
+            values.flags.writeable = False
+        return cls(values)
 
     def at(self, t_years):
         if self.values.ndim == 1:

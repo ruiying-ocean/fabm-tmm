@@ -76,3 +76,57 @@ def test_parse_input_spec(tmp_path):
     assert parse_input_spec(3, tmp_path) == 3.0 and isinstance(parse_input_spec(3, tmp_path), float)
     assert parse_input_spec("forcing.nc:temperature", tmp_path) == (tmp_path / "forcing.nc", "temperature")
     assert parse_input_spec("/a/b.nc:v", tmp_path) == (tmp_path.__class__("/a/b.nc"), "v")
+
+
+def test_dim_names_do_not_matter(tmp_path):
+    f3 = np.random.default_rng(1).uniform(size=(G.nz, len(G.lat), len(G.lon)))
+    p = write(tmp_path, "yx.nc", "v", ("z", "y", "x"), f3)
+    assert np.array_equal(InputField.load(p, "v", G, COLS, "interior").at(0.1), G.to_points(f3))
+    rec = np.arange(12.0)[:, None, None] * np.ones((12, len(G.lat), len(G.lon)))
+    p = write(tmp_path, "mon.nc", "DEP", ("month", "a", "b"), rec)
+    assert np.allclose(InputField.load(p, "DEP", G, COLS, "horizontal").at(0.0), 5.5)
+
+
+def test_bad_leading_shape_refused(tmp_path):
+    p = write(tmp_path, "w.nc", "v", ("q", "z", "y", "x"), np.zeros((2, G.nz, len(G.lat), len(G.lon))))
+    with pytest.raises(ValueError, match=r"w\.nc.*'v'"):
+        InputField.load(p, "v", G, COLS, "interior")
+
+
+def test_spec_without_colon(tmp_path):
+    with pytest.raises(ValueError, match="path:variable"):
+        parse_input_spec("forcing.nc", tmp_path)
+
+
+class FakeComm:
+    def __init__(self, first):
+        self.first = first
+
+    def allreduce(self, n, op=None):
+        return n
+
+    def exscan(self, n):
+        return self.first
+
+
+def later_rank():
+    from fabmtmm.columns import LocalColumns
+    c0, c1 = 3, 6  # columns 3..5 of the toy grid
+    n = G.column_length[c0:c1].astype(np.int32)
+    start = G.column_start[c0:c1] - G.column_start[c0]
+    cfg = {"lNumProfiles": c1 - c0, "lProfileLength": n, "lStartIndices": start.astype(np.int32)}
+    return LocalColumns(G, cfg, FakeComm(c0)), c0, c1
+
+
+def test_later_rank_keeps_only_its_points_and_columns(tmp_path):
+    cols, c0, c1 = later_rank()
+    assert cols.first_column == 3
+    f3 = np.random.default_rng(2).uniform(size=(G.nz, len(G.lat), len(G.lon)))
+    p = write(tmp_path, "i.nc", "v", ("z", "lat", "lon"), f3)
+    got = InputField.load(p, "v", G, cols, "interior").at(0.0)
+    p0 = G.column_start[c0]
+    assert got.shape == (cols.npoint,) and np.array_equal(got, G.to_points(f3)[p0:p0 + cols.npoint])
+    f2 = f3[0]
+    p = write(tmp_path, "h.nc", "v", ("lat", "lon"), f2)
+    got = InputField.load(p, "v", G, cols, "horizontal").at(0.0)
+    assert np.array_equal(got, G.to_columns(f2)[c0:c1])
