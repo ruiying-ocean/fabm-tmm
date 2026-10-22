@@ -8,7 +8,7 @@ ENV=$HOME/.local/share/mamba/envs/fabm-tmm; PY=$ENV/bin/python
 $PY -m pip install -e ~/OCIM
 
 # 2. libtmm.so: the cloned tmm4py_core .so needs it and none ships with the env
-cp -r ~/tmm-official /tmp/tmm-build && cd /tmp/tmm-build
+B=$(mktemp -d) && cp -r ~/tmm-official/. $B && cd $B
 env PATH=$ENV/bin:$PATH PETSC_DIR=$ENV make
 cp build/libtmm.so $ENV/lib/
 T=$(ls $ENV/lib/python3.11/site-packages/tmm4py/tmm4py_core*.so)
