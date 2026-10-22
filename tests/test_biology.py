@@ -23,11 +23,17 @@ def test_missing_dependency_listed():
 
 def test_step_leaves_c_unchanged_and_returns_increment():
     cols = serial_columns(toy_grid())
-    b = Biology(DATA / "passive.yaml", cols, {}, 3600.0)
-    c = [np.full(cols.npoint, 2.0)]
+    b = Biology(DATA / "npzd.yaml", cols, {"downwelling_photosynthetic_radiative_flux": 50.0,
+                                           "surface_downwelling_photosynthetic_radiative_flux": 200.0}, 3600.0)
+    c = b.get_interior(); copy = [x.copy() for x in c]
     d = b.step(c, 0.0, 2)
-    assert np.all(c[0] == 2.0) and np.all(d[0] == 0.0)
-    assert b.interior_names == ["tracer_c"] and b.bottom_names == []
+    assert all(np.array_equal(x, y) for x, y in zip(c, copy)) and any(np.any(x != 0) for x in d)
+    with pytest.raises(ValueError, match="interior tracers"):
+        b.step(c[:1], 0.0, 1)
+    p = Biology(DATA / "passive.yaml", cols, {}, 3600.0)
+    assert p.interior_names == ["tracer_c"] and p.bottom_names == []
+    with pytest.raises(KeyError, match="nonsense"):
+        Biology(DATA / "passive.yaml", cols, {"nonsense": 1.0}, 3600.0)
 
 
 def test_npzd_nitrogen_conserved_in_short_and_full_columns():
@@ -56,7 +62,8 @@ def test_planktom_closed_column_of_one_layer(planktom_dir):
     for i in range(10):
         c = [x + d for x, d in zip(c, b.step(c, i * 8 * 3600 / (360 * 86400), 1))]; b.set_interior(c)
     after = {n: t for n, _, t, _ in b.conserved_totals()}
-    assert not np.array_equal(sed0, b.model.bottom_state)
-    for n in names:
-        if "phosph" in n or "silic" in n:
-            assert abs(after[n] - before[n]) < 1e-12 * abs(before[n]), (n, after[n] / before[n] - 1)
+    assert (b.model.bottom_state - sed0)[:, cols.bottom_index == 1].max() > 0  # sediment of the 1-layer columns gained
+    checked = [n for n in names if "phosph" in n or "silic" in n]
+    assert len(checked) == 2, names
+    for n in checked:
+        assert abs(after[n] - before[n]) < 1e-12 * abs(before[n]), (n, after[n] / before[n] - 1)

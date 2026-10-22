@@ -31,7 +31,10 @@ class Biology:
                 pass  # model does not use it
         self._dynamic = []  # (linked array, InputField)
         for name, value in inputs.items():
-            dep = m.dependencies.find(name)  # KeyError for a name the model does not know
+            try:
+                dep = m.dependencies.find(name)
+            except KeyError:
+                raise KeyError(f"input {name!r} is not a dependency of {yaml_path}; it has {[d.name for d in m.dependencies]}") from None
             if isinstance(value, InputField):
                 dep.value = 0.0
                 if dep.value.ndim == 0:
@@ -42,7 +45,8 @@ class Biology:
         deps = list(m.interior_dependencies) + list(m.horizontal_dependencies) + list(m.scalar_dependencies)
         missing = [d.name for d in deps if d.required and d.value is None]
         if not m.start() or missing:
-            raise RuntimeError(f"FABM model {yaml_path} cannot start; unlinked required dependencies: {missing}")
+            raise RuntimeError(f"FABM model {yaml_path} cannot start; unlinked required dependencies: {missing}; "
+                               f"FABM says: {pyfabm.getError()}")
         self.interior_names = [v.output_name for v in m.interior_state_variables]
         self.bottom_names = [v.output_name for v in m.bottom_state_variables]
         self.virtual_flux_tracers = np.array([not v.no_precipitation_dilution for v in m.interior_state_variables], dtype=bool)
@@ -51,6 +55,8 @@ class Biology:
         self._wet = columns.mask.astype(bool)
 
     def set_interior(self, c):
+        if len(c) != len(self.interior_names):
+            raise ValueError(f"expected {len(self.interior_names)} interior tracers, got {len(c)}")
         for i, v in enumerate(c):
             self.columns.to_fabm(v, out=self.model.interior_state[i])
 
@@ -75,7 +81,7 @@ class Biology:
                 vflux.apply(m.interior_state, t, self.dt_bio)
             m.check_state(True)
             m.get_sources(t * SECONDS_PER_YEAR, out=self._sources)
-            # shortcut: checked every substep (one extra FABM call, ~ a few % of a step); the first step alone would miss state-dependent velocities
+            # checked every substep, the thorough choice: one extra FABM call, and a first-step check would miss state-dependent velocities
             m.get_vertical_movement(self._vm)
             if np.any(self._vm[:, self._wet] != 0):
                 raise RuntimeError("FABM model has vertical movement; the host transports tracers, so sinking must be off")
@@ -84,6 +90,8 @@ class Biology:
         return [new - old for new, old in zip(self.get_interior(), c)]
 
     def conserved_totals(self):
+        """(long_name, units, total, mean) of the model's current state. Recomputes FABM diagnostics (calls get_sources),
+        so call it after writing diagnostics and after set_interior(c) following transport."""
         m, cols = self.model, self.columns
         m.get_sources(0.0, out=self._sources)  # FABM only updates what the conserved sums read when sources are evaluated
         q = np.zeros((len(m.conserved_quantities), cols.ncol))
