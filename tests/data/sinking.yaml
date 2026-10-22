@@ -1,0 +1,7 @@
+instances:
+  tracer:
+    model: bb/passive
+    parameters:
+      vertical_velocity: -1.0
+    initialization:
+      c: 1.0

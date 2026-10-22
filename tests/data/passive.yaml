@@ -1,0 +1,5 @@
+instances:
+  tracer:
+    model: bb/passive
+    initialization:
+      c: 1.0
