@@ -133,16 +133,22 @@ def planktom_setup(work, planktom_dir, files=False):
 
 
 def test_planktom_restart_chain(mpiexec, tmp_path, planktom_dir):
-    # 3 + 3 steps of 8 h joined by a restart equal 6 steps in one run, interior and bottom (sediment) state alike
+    # 3 + 3 steps of 8 h joined by a restart equal 6 steps in one run, interior and bottom (sediment) state alike.
+    # The second segment reads the restart on 3 ranks (3/1/3 columns), so the restart slicing is tested too.
     cfg = planktom_setup(tmp_path, planktom_dir)
     cli(mpiexec, 1, "run", cfg, tmp_path / "a.nc", "--days", 1, "--save-restart", tmp_path / "r1.nc")
-    cli(mpiexec, 1, "run", cfg, tmp_path / "b.nc", "--days", 1, "--restart", tmp_path / "r1.nc", "--save-restart", tmp_path / "r2.nc")
+    cli(mpiexec, 3, "run", cfg, tmp_path / "b.nc", "--days", 1, "--restart", tmp_path / "r1.nc", "--save-restart", tmp_path / "r2.nc")
     cli(mpiexec, 1, "run", cfg, tmp_path / "c.nc", "--days", 2, "--save-restart", tmp_path / "rc.nc")
+    _, first = restart_fields(tmp_path / "r1.nc")
     _, chain = restart_fields(tmp_path / "r2.nc")
     _, cont = restart_fields(tmp_path / "rc.nc")
     with netCDF4.Dataset(tmp_path / "rc.nc") as ds:
         assert any(ds[k].dimensions == ("lat", "lon") for k in chain)  # bottom state is in the comparison
     assert max_rel_diff(chain, cont) < 1e-12
+    # transport and repair keep each tracer's content to ~1e-14, so a change in O2 content shows the biology acted
+    g = toy_grid()
+    o2 = [(g.volume * g.to_points(f["oxy_oxy"])).sum() for f in (first, cont)]
+    assert abs(o2[1] / o2[0] - 1) > 1e-6
 
 
 def test_file_inputs_equal_float_inputs(mpiexec, tmp_path, planktom_dir):

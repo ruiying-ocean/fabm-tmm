@@ -1,5 +1,4 @@
 import logging
-import re
 from pathlib import Path
 
 import netCDF4
@@ -25,12 +24,13 @@ def test_log_line_matches_fabmos(caplog):
         columns = type("C", (), {"comm": type("M", (), {"rank": 0})()})()
 
         def conserved_totals(self):
-            return [("silicate", "mmol m-3", 7.476138806374854e+18, 5.5065)]
+            return [("total silicate", "mmol m-3", 7.476138806374854e+18, 5.5065)]
 
     with caplog.at_level(logging.INFO):
         log_totals(Stub())
-    assert re.fullmatch(r"  total silicate: 7\.476138806374854e\+18 mmol m-3 m3 \(mean total silicate: 5\.5065 mmol m-3\)",
-                        caplog.records[0].getMessage())
+    # a line from a fabmos (pygetm) log, as logging.basicConfig formats it
+    line = logging.Formatter(logging.BASIC_FORMAT).format(caplog.records[0])
+    assert line == "INFO:root:  total silicate: 7.476138806374854e+18 mmol m-3 m3 (mean total silicate: 5.5065 mmol m-3)"
 
 
 def test_restart_roundtrip(tmp_path):
@@ -58,9 +58,11 @@ def test_mean_of_constant_is_constant(tmp_path):
     g = toy_grid(); cols = serial_columns(g); b = Biology(DATA / "npzd.yaml", cols, INPUTS, 3600.0)
     c = [np.full(cols.npoint, 2.5) for _ in b.interior_names]
     w = MeanWriter(tmp_path / "m.nc", g, cols, b, 30, [])
+    flushed = []
     for k in range(30):
         w.add(c, 86400.0)
-        w.flush_if_due((k + 1) / 360)
+        flushed.append(w.flush_if_due((k + 1) / 360))
+    assert flushed == [False] * 29 + [True]
     with netCDF4.Dataset(tmp_path / "m.nc") as ds:
         v = ds[b.interior_names[0]]
         assert v.dimensions == ("time", "z", "lat", "lon") and v.shape[0] == 1

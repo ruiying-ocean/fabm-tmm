@@ -79,13 +79,15 @@ class MeanWriter:
         self._weight += dt
 
     def flush_if_due(self, t_years):
+        """Write the mean if an interval is complete; returns True when it did (on every rank)."""
         if self._sums is None or self._weight < self.interval * (1 - 1e-9):
-            return
+            return False
         means = _gather(self.columns, {k: v / self._weight for k, v in self._sums.items()})
         end = t_years * DAYS_PER_YEAR
         if means is not None:
             self._write(means, end - self._weight / 86400.0, end)
         self._sums, self._weight = None, 0.0
+        return True
 
     def _meta(self):
         m = self.biology.model
@@ -162,4 +164,5 @@ def log_totals(biology):
     if biology.columns.comm.rank != 0:
         return
     for long_name, units, total, mean in totals:
-        logging.getLogger().info(f"  total {long_name}: {total!r} {units} m3 (mean total {long_name}: {mean:.6g} {units})")
+        # pygetm's format (fabmos), which the user's log parsers read; FABM's long_name already starts with "total"
+        logging.getLogger().info(f"  {long_name}: {total:.15e} {units} m3 (mean {long_name}: {mean} {units})")

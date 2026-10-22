@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import math
 import os
 import time
 from dataclasses import dataclass, field, fields
@@ -136,15 +135,18 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
         c0 = biology.get_interior()  # FABM's initial values
         if config.initial_state:
             with xr.open_dataset(config.initial_state) as ds:
-                present = set(ds.variables)
-            for i, name in enumerate(biology.interior_names):
-                if name in present:
-                    c0[i] = InputField.load(config.initial_state, name, grid, columns, "interior").at(0.0)
+                found = [n for n in biology.interior_names if n in ds.variables]
+            if not found:
+                raise ValueError(f"initial state {config.initial_state} has none of the tracers {biology.interior_names}")
+            if comm.rank == 0:
+                log.info(f"initial state from {config.initial_state}: {found}")
+            for name in found:
+                c0[biology.interior_names.index(name)] = InputField.load(config.initial_state, name, grid, columns,
+                                                                         "interior").at(0.0)
     for x, v in zip(state.c, c0):
         x[:] = v
 
     writer = MeanWriter(output, grid, columns, biology, interval_days, config.output_diagnostics)
-    steps_per_interval = math.ceil(interval_days * 86400.0 * (1 - 1e-9) / prepared.dt)  # when MeanWriter flushes
     biology.set_interior(state.c)
     log_totals(biology)
     start = time.time()
@@ -158,8 +160,7 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
         repair(state.c, biology, columns)
         state.timeStepPost(tf, Iter, i)
         writer.add(state.c, prepared.dt)  # before conserved_totals, which recomputes FABM's diagnostics
-        writer.flush_if_due(tf)
-        if i % steps_per_interval == 0:
+        if writer.flush_if_due(tf):
             biology.set_interior(state.c)  # FABM holds repair's clipped, not yet rescaled values
             log_totals(biology)
     log.info(f"Time spent in main loop: {time.time() - start:.1f} s")

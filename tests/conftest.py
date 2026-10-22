@@ -27,6 +27,7 @@ def mpiexec():
             capture_output=True,
             text=True,
             check=check,
+            timeout=600,  # an MPI deadlock fails the test instead of hanging the suite
         )
 
     return run
