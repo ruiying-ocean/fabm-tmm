@@ -158,7 +158,8 @@ def read_restart(path, prepared):
 
 
 def log_totals(biology):
+    totals = biology.conserved_totals()  # collective: every rank must call it
     if biology.columns.comm.rank != 0:
         return
-    for long_name, units, total, mean in biology.conserved_totals():
+    for long_name, units, total, mean in totals:
         logging.getLogger().info(f"  total {long_name}: {total!r} {units} m3 (mean total {long_name}: {mean:.6g} {units})")

@@ -1,0 +1,5 @@
+# fabm-tmm run configuration used by tests/test_run.py, which copies it next to the toy circulation
+# (./prepared), passive.yaml and an initial state (./initial.nc) that the test writes.
+circulation: prepared
+fabm_yaml: passive.yaml
+initial_state: initial.nc
