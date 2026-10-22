@@ -33,3 +33,19 @@ def conservative_operator(grid, seed):
     F = F + F.T
     L = F - scipy.sparse.diags_array(np.asarray(F.sum(axis=1)).ravel())
     return (scipy.sparse.diags_array(1 / grid.volume) @ L).tocsr()
+
+
+def fake_profile_config(grid):
+    """A one-rank getProfileConfig() dict (0-based local indices)."""
+    n = grid.column_length.astype(np.int32)
+    return {"useProfiles": True, "lSize": int(n.sum()), "lNumProfiles": grid.ncol, "totalNumProfiles": grid.ncol,
+            "lProfileLength": n, "lStartIndices": (grid.column_start).astype(np.int32),
+            "lEndIndices": (grid.column_start + n - 1).astype(np.int32)}
+
+
+def serial_columns(grid):
+    from mpi4py import MPI
+
+    from fabmtmm.columns import LocalColumns
+
+    return LocalColumns(grid, fake_profile_config(grid), MPI.COMM_SELF)
