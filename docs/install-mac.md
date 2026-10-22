@@ -10,7 +10,7 @@ $PY -m pip install -e ~/OCIM
 # 2. libtmm.so: the cloned tmm4py_core .so needs it and none ships with the env;
 #    built with the block-transport patch (see below; ~/tmm-official is Samar's main @336fdc1)
 B=$(mktemp -d) && cp -r ~/tmm-official/. $B && cd $B
-git checkout main && git apply ~/tmm-patches/0001-Optional-block-transport-one-MAIJ-product-for-all-tr.patch
+git checkout 336fdc1 && git apply --unidiff-zero ~/fabm-tmm/patches/tmm/block-transport.U0.patch
 env PATH=$ENV/bin:$PATH PETSC_DIR=$ENV make
 cp build/libtmm.so $ENV/lib/
 T=$(ls $ENV/lib/python3.11/site-packages/tmm4py/tmm4py_core*.so)
@@ -45,11 +45,11 @@ PETSc's multi-component wrappers (MAIJ) of `Ae` and `Ai`. UVic PlankTOM, 30 days
 ignores it (PETSc then lists it as an unused option at the end of the run), and
 `tests/test_run.py::test_block_transport_equals_per_tracer_transport` fails, saying so.
 
-The patch lives only in `~/tmm-patches/` (local branch `block-transport` of `~/tmm-official`, never pushed): TMM's
-README asks people not to re-post its code, so neither the patch nor any TMM code is in this repository.
+The patch is `patches/tmm/block-transport.U0.patch` (see `patches/tmm/README.md`). TMM's README asks people not to
+re-post its code, so it is a zero-context patch: it holds only the lines added for this change, none of TMM's own,
+and applies to TMM commit 336fdc1 with `git apply --unidiff-zero`.
 
-On HALI (or any other machine), copy the patch privately (`scp ~/tmm-patches/0001-*.patch hali:tmm-patches/`), apply
-it to a clean copy of the same TMM version, and build with that environment's PETSc as in step 2 (no `codesign`
-on Linux). Replace the `libtmm.so` that tmm4py's extension actually loads, keeping the original as
+On HALI (or any other machine), apply it to a clean copy of TMM at 336fdc1 and build with that environment's PETSc
+as in step 2 (no `codesign` on Linux). Replace the `libtmm.so` that tmm4py's extension actually loads, keeping the original as
 `libtmm.so.orig`: `ldd $(python -c "import tmm4py.tmm4py_core as m; print(m.__file__)") | grep libtmm` shows it.
 On this Mac the original is kept as `$ENV/lib/libtmm.so.orig`.
