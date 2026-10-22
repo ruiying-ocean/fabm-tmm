@@ -1,0 +1,84 @@
+#!/bin/bash
+#SBATCH -J fabm-tmm
+#SBATCH -t 1-00:00:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=32
+#SBATCH --mem=48G
+# A fabm-tmm spin-up on HALI in segments: SPINUP_YEARS of long-term means, then
+# FINAL_YEARS with monthly means. Every segment continues from the restart of the
+# previous one and leaves a .done file, so a job that ran out of time carries on from
+# the last finished segment when it is submitted again (unfinished segments start over
+# and overwrite their output). Same layout as fabm-planktom's tools/hali_tmm_uvic.job.
+#
+# Usage:
+#   sbatch PARTITION [--ntasks=N] --export=ALL,CONFIG=/abs/run.yaml,RUNDIR=/abs/dir[,NAME=VALUE...] jobs/hali.job
+#   PARTITION  -p compute --exclusive, or -p ib --qos=ib --constraint=mlx5
+#
+# Environment (defaults):
+#   CONFIG            fabm-tmm run configuration (YAML), absolute path (required)
+#   RUNDIR            output, restart and log files (required)
+#   ENV_BIN           bin directory of the fabm-tmm environment (~/miniforge3/envs/fabm-tmm/bin)
+#   SPINUP_YEARS      200  years with means over SPINUP_MEAN_DAYS
+#   SEGMENT_YEARS     20   length of one spin-up segment
+#   SPINUP_MEAN_DAYS  7200 averaging interval during the spin-up (twenty 360-day years)
+#   FINAL_YEARS       5    further years with monthly (30-day) means
+#   MPIRUN_FLAGS      extra options for mpiexec, if the environment's MPI needs any
+[ -r /etc/profile ] && . /etc/profile
+ENV_BIN=${ENV_BIN:-$HOME/miniforge3/envs/fabm-tmm/bin}
+SPINUP_YEARS=${SPINUP_YEARS:-200}
+SEGMENT_YEARS=${SEGMENT_YEARS:-20}
+SPINUP_MEAN_DAYS=${SPINUP_MEAN_DAYS:-7200}
+FINAL_YEARS=${FINAL_YEARS:-5}
+NTASKS=${SLURM_NTASKS:-8}
+: "${CONFIG:?set CONFIG to the run configuration}" "${RUNDIR:?set RUNDIR}"
+
+for path in "$ENV_BIN/python" "$ENV_BIN/mpiexec" "$CONFIG"; do
+  [ -e "$path" ] || { echo "missing: $path" >&2; exit 1; }
+done
+mkdir -p "$RUNDIR" && cd "$RUNDIR" || exit 1
+# Open MPI/MPICH session files: /tmp on a compute node can be full, so use memory instead.
+if [ -n "${SLURM_JOB_ID:-}" ]; then
+  job_tmp=/dev/shm/$USER.$SLURM_JOB_ID
+  mkdir -p "$job_tmp" && export TMPDIR=$job_tmp
+  trap 'rm -rf "$job_tmp"' EXIT
+fi
+PKG=$("$ENV_BIN/python" -c 'import fabmtmm, pathlib; print(pathlib.Path(fabmtmm.__file__).parent)')
+echo "host $(hostname), partition ${SLURM_JOB_PARTITION:-none}, $NTASKS tasks, $(date)"
+echo "fabm-tmm: $(git -C "$PKG" log -1 --oneline 2>/dev/null)"
+echo "fabm-planktom (uea models): $(git -C "$HOME/fabm-planktom-fabmtmm" log -1 --oneline 2>/dev/null)"
+echo "config: $CONFIG"
+
+# segment FIRST_YEAR LAST_YEAR OUTPUT_INTERVAL_DAYS
+segment() {
+  name=$(printf "years_%03d-%03d" "$1" "$2")
+  if [ -e "$name.done" ]; then
+    echo "$name: already done"
+    return 0
+  fi
+  set -- "$@" --years $(($2 - $1 + 1)) --interval-days "$3" \
+    --save-restart "$RUNDIR/$(printf "restart_%03d.nc" "$2")"
+  if [ "$1" -gt 1 ]; then
+    set -- "$@" --restart "$RUNDIR/$(printf "restart_%03d.nc" $(($1 - 1)))"
+  fi
+  shift 3
+  echo "$name: start $(date)"
+  if ! "$ENV_BIN/mpiexec" -n "$NTASKS" $MPIRUN_FLAGS "$ENV_BIN/python" -m fabmtmm.cli run \
+    "$CONFIG" "$RUNDIR/$name.nc" "$@" > "$name.log" 2>&1; then
+    echo "$name: failed, see $RUNDIR/$name.log" >&2
+    exit 1
+  fi
+  touch "$name.done"
+  echo "$name: done $(date)"
+}
+
+year=0
+while [ "$year" -lt "$SPINUP_YEARS" ]; do
+  last=$((year + SEGMENT_YEARS))
+  [ "$last" -gt "$SPINUP_YEARS" ] && last=$SPINUP_YEARS
+  segment $((year + 1)) "$last" "$SPINUP_MEAN_DAYS"
+  year=$last
+done
+if [ "$FINAL_YEARS" -gt 0 ]; then
+  segment $((SPINUP_YEARS + 1)) $((SPINUP_YEARS + FINAL_YEARS)) 30
+fi
+echo "finished $(date)"
