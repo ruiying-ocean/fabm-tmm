@@ -29,7 +29,8 @@ def test_repair_removes_negatives_and_keeps_content():
 def test_repair_same_on_1_and_3_ranks(mpiexec, tmp_path):
     one = mpiexec(1, MPI_CONSERVATION, tmp_path / "a").stdout
     three = mpiexec(3, MPI_CONSERVATION, tmp_path / "b").stdout
-    assert one.splitlines()[-1] == three.splitlines()[-1]
+    result = lambda out: [x for x in out.splitlines() if x.startswith("RESULT ")]
+    assert len(result(one)) == 1 and result(one) == result(three)
 
 
 def make_flux(tmp_path, mask=None):
