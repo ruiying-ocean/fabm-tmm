@@ -91,8 +91,7 @@ class PreparedCirculation:
 
     def tmm_options(self):
         d = str(self.path.resolve())
-        suffix = "_" if self.n_matrices == 12 else ""
-        opts = {"-use_profiles": None, "-me": f"{d}/Ae{suffix}", "-mi": f"{d}/Ai{suffix}"}
+        opts = {"-use_profiles": None, "-me": f"{d}/Ae", "-mi": f"{d}/Ai"}  # periodic: TMM adds "_" and the 2-digit month
         if self.n_matrices == 12:
             opts.update({
                 "-periodic_matrix": None,

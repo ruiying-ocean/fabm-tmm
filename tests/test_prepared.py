@@ -1,4 +1,5 @@
 import numpy as np
+from pathlib import Path
 import scipy.sparse
 import xarray as xr
 from helpers import conservative_operator, toy_grid
@@ -45,7 +46,7 @@ def test_roundtrip_steady_and_periodic(tmp_path):
         if n == 1:
             assert "-periodic_matrix" not in o and (read_mat(d / "Ae") != mats[0]).nnz == 0
         else:
-            assert o["-me"].endswith("Ae_") and (read_mat(d / "Ae_11") != mats[11]).nnz == 0
+            assert (Path(o["-me"] + "_11")).exists() and (read_mat(d / "Ae_11") != mats[11]).nnz == 0
             t = np.fromfile(d / "periodic_times.bin", ">f8")
             assert np.allclose(t, (30 * np.arange(12) + 15) / 360)
         r = check_prepared(d)
