@@ -34,13 +34,13 @@ import tmm4py
 tmm4py.initialize()
 cols = LocalColumns(grid, tmm4py.getProfileConfig(), comm)
 
-# values that make float summation order matter
-rng = np.random.default_rng(1)
-field = rng.normal(size=grid.npoint) * 1e3
-field[::3], field[1::3] = 1e16, -1e16
-field[2::3] += 1.0
+# column sums chosen so that summing the 7 columns as 3+1+3 rounds differently from summing them in order
+field = np.zeros(grid.npoint)
+field[grid.column_start] = [1e16, 1e16, 1e16, 1e16, 1e16, 3.0, 3.0]
 p0 = grid.column_start[cols.first_column]
 local = field[p0:p0 + cols.npoint]
 total = cols.global_column_sums(cols.column_sums(local[None, :]))
+if comm.size == 3:  # the split must be uneven, or the test proves nothing
+    assert comm.allgather(cols.ncol) == [3, 1, 3]
 if comm.rank == 0:
     print(float(total[0]).hex())

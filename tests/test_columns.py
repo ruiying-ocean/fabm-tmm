@@ -13,6 +13,7 @@ def test_roundtrip_fabm_layout():
     g = toy_grid(); cols = LocalColumns(g, fake_profile_config(g), MPI.COMM_SELF)
     v = np.arange(g.npoint, dtype=float); a = np.zeros((g.nz, g.ncol))
     cols.to_fabm(v, a); assert np.array_equal(cols.from_fabm(a), v)
+    assert cols.bottom_index.dtype == np.int32
     assert cols.bottom_index.tolist() == g.column_length.tolist()
 
 
