@@ -106,9 +106,13 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
 
     failed = []
 
+    def sample(k, dt_bio):
+        # as pygetm's time averages in fabmos: states the steps start from; transported tracers only at transport steps
+        writer.add(biology.get_interior() if k == 0 else None, dt_bio, nsub * dt_bio)
+
     def calc(tc, Iter, iLoop, state):
         try:
-            for q, d in zip(state.qef, biology.step(state.c, tc, nsub, vflux)):
+            for q, d in zip(state.qef, biology.step(state.c, tc, nsub, vflux, sample)):
                 q[:] = d
         except Exception as e:  # tmm4py prints and ignores exceptions raised in callbacks; re-raised after forcingUpdate
             failed.append(e)
@@ -159,7 +163,6 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
         state.timeStep(tc, Iter, i)  # c = Ai (Ae c + qef)
         repair(state.c, biology, columns)
         state.timeStepPost(tf, Iter, i)
-        writer.add(state.c, prepared.dt)  # before conserved_totals, which recomputes FABM's diagnostics
         if writer.flush_if_due(tf):
             biology.set_interior(state.c)  # FABM holds repair's clipped, not yet rescaled values
             log_totals(biology)

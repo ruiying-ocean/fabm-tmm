@@ -67,3 +67,20 @@ def test_planktom_closed_column_of_one_layer(planktom_dir):
     assert len(checked) == 2, names
     for n in checked:
         assert abs(after[n] - before[n]) < 1e-12 * abs(before[n]), (n, after[n] / before[n] - 1)
+
+
+def test_sources_come_from_the_state_before_the_virtual_flux():
+    # as in fabmos (pygetm evaluates the sources before advance_fabm dilutes the surface): increment = flux change + dt S(c)
+    class HalveSurface:
+        def apply(self, interior, t, dt):
+            interior[:, 0, :] *= 0.5
+
+    cols = serial_columns(toy_grid())
+    b = Biology(DATA / "npzd.yaml", cols, {"downwelling_photosynthetic_radiative_flux": 50.0,
+                                           "surface_downwelling_photosynthetic_radiative_flux": 200.0}, 3600.0)
+    c = [np.full(cols.npoint, v) for v in (4.5, 1.0, 0.5, 1.0)]
+    plain = b.step(c, 0.0, 1)
+    diluted = b.step(c, 0.0, 1, HalveSurface())
+    surface = cols.k == 0
+    for x, d0, d1 in zip(c, plain, diluted):
+        assert np.allclose(d1, d0 - np.where(surface, 0.5 * x, 0.0), rtol=1e-12, atol=0.0)

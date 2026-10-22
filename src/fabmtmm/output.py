@@ -34,11 +34,13 @@ def _create_coords(ds, grid):
 class MeanWriter:
     """Time-weighted means of every interior tracer, bottom and surface state and the named diagnostics.
 
-    Means are stored as float32 (files stay small); restarts are float64. Call `add` BEFORE
-    `biology.conserved_totals()`, which recomputes FABM diagnostics at t = 0.
+    Means are stored as float32 (files stay small); restarts are float64.
     A new instance overwrites `path` at its first write and appends afterwards. An interval that is not a whole number
-    of steps ends at the next step boundary (time_bnds hold the real span). Diagnostics and bottom/surface state given
-    to `add` are FABM's values from the step just taken.
+    of steps ends at the next step boundary (time_bnds hold the real span). The run calls `add` from inside each biology
+    step, after FABM's sources: tracers, bottom/surface state and diagnostics are those of the state the step starts
+    from, as in pygetm's time averages (fabmos), so an interval's mean includes its first state but not its last.
+    With biology substeps, pygetm takes the transported tracers at transport-step starts only and the rest at every
+    substep: the run passes the tracers in the first substep only, weighted by the transport step.
     """
 
     def __init__(self, path, grid, columns, biology, interval_days, diagnostics):
@@ -59,7 +61,7 @@ class MeanWriter:
 
     def _sample(self, c):
         cols = self.columns
-        out = {n: np.asarray(v, dtype=float) for n, v in zip(self.biology.interior_names, c)}
+        out = {n: np.asarray(v, dtype=float) for n, v in zip(self.biology.interior_names, c or [])}
         for name, _, values in _bottom_surface(self.biology):
             out[name] = np.array(values, dtype=float)
         for v in self._diags:
@@ -67,15 +69,14 @@ class MeanWriter:
             out[v.output_name] = cols.from_fabm(val) if val.ndim == 2 else val.copy()
         return out
 
-    def add(self, c, dt):
-        """Accumulate one step of `dt` seconds. Tracers are taken from `c`, not from FABM (stale after repair);
-        bottom/surface states and diagnostics are read from FABM, so call this before `conserved_totals()`."""
-        s = self._sample(c)
+    def add(self, c, dt, c_dt=None):
+        """Accumulate `dt` seconds of the bottom/surface states and diagnostics in FABM, and `c_dt` (default `dt`) seconds
+        of the tracers in `c` (none if `c` is None). Over an interval, the tracer weights must add up to the others."""
         if self._sums is None:
-            self._sums = {k: v * dt for k, v in s.items()}
-        else:
-            for k, v in s.items():
-                self._sums[k] += v * dt
+            self._sums = {}
+        for k, v in self._sample(c).items():
+            w = c_dt if c_dt is not None and k in self.biology.interior_names else dt
+            self._sums[k] = self._sums.get(k, 0.0) + v * w
         self._weight += dt
 
     def flush_if_due(self, t_years):

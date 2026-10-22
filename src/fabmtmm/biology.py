@@ -70,21 +70,25 @@ class Biology:
             else:
                 np.copyto(arr, field.at(t_years))
 
-    def step(self, c, t_years, nsub, vflux=None):
+    def step(self, c, t_years, nsub, vflux=None, sample=None):
+        """Increments of the interior tracers over nsub Euler substeps from c. sample(k, dt_bio) is called in substep k
+        once FABM's state, sources and diagnostics all belong to the state the substep starts from."""
         m = self.model
         self.set_interior(c)
         states = (m.interior_state, m.surface_state, m.bottom_state)
         for k in range(nsub):
             t = t_years + k * self.dt_bio / SECONDS_PER_YEAR
             self._update_inputs(t)
-            if vflux is not None:
-                vflux.apply(m.interior_state, t, self.dt_bio)
             m.check_state(True)
             m.get_sources(t * SECONDS_PER_YEAR, out=self._sources)
             # checked every substep, the thorough choice: one extra FABM call, and a first-step check would miss state-dependent velocities
             m.get_vertical_movement(self._vm)
             if np.any(self._vm[:, self._wet] != 0):
                 raise RuntimeError("FABM model has vertical movement; the host transports tracers, so sinking must be off")
+            if sample is not None:
+                sample(k, self.dt_bio)
+            if vflux is not None:  # after the sources, as in fabmos: both tendencies come from the same state
+                vflux.apply(m.interior_state, t, self.dt_bio)
             for s, src in zip(states, self._sources):
                 s += self.dt_bio * src
         return [new - old for new, old in zip(self.get_interior(), c)]

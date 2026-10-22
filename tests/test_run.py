@@ -157,3 +157,32 @@ def test_file_inputs_equal_float_inputs(mpiexec, tmp_path, planktom_dir):
         cfg = planktom_setup(tmp_path / name, planktom_dir, files)
         cli(mpiexec, n, "run", cfg, tmp_path / name / "m.nc", "--days", 1, "--save-restart", tmp_path / name / "r.nc")
     assert max_rel_diff(restart_fields(tmp_path / "floats/r.nc")[1], restart_fields(tmp_path / "files/r.nc")[1]) < 1e-12
+
+
+def test_means_sample_the_state_at_the_start_of_each_step(mpiexec, tmp_path):
+    # as pygetm's time averages (fabmos): one-step intervals hold the initial state, then the state after step 1
+    g, c0 = passive_setup(tmp_path, dt=86400.0)
+    cli(mpiexec, 1, "run", tmp_path / "run_passive.yaml", tmp_path / "out.nc", "--days", 2, "--interval-days", 1,
+        "--save-restart", tmp_path / "r.nc")
+    _, fields = restart_fields(tmp_path / "r.nc")
+    with netCDF4.Dataset(tmp_path / "out.nc") as ds:
+        means = [g.to_points(np.ma.filled(ds["tracer_c"][i], np.nan)) for i in range(2)]
+    assert np.allclose(means[0], c0, rtol=2e-7, atol=0.0)  # float32
+    assert np.abs(means[1] - g.to_points(fields["tracer_c"])).max() > 1e-3  # not the final state
+
+
+def test_substep_means_take_tracers_once_per_transport_step(mpiexec, tmp_path):
+    # pygetm averages transported tracers at transport-step starts only (they are MACRO-varying), so with 2 biology
+    # substeps a one-step mean is the initial state, not the mean of it and the half-step biology state
+    g, _ = passive_setup(tmp_path, dt=86400.0)
+    shutil.copy(DATA / "npzd.yaml", tmp_path / "npzd.yaml")
+    cfg = {"circulation": "prepared", "fabm_yaml": "npzd.yaml", "biology_substeps": 2,
+           "inputs": {"downwelling_photosynthetic_radiative_flux": 50.0, "surface_downwelling_photosynthetic_radiative_flux": 200.0}}
+    (tmp_path / "npzd_run.yaml").write_text(yaml.safe_dump(cfg))
+    cli(mpiexec, 1, "run", tmp_path / "npzd_run.yaml", tmp_path / "out.nc", "--days", 1, "--interval-days", 1,
+        "--save-restart", tmp_path / "r.nc")
+    _, fields = restart_fields(tmp_path / "r.nc")
+    with netCDF4.Dataset(tmp_path / "out.nc") as ds:
+        det = g.to_points(np.ma.filled(ds["npzd_det"][0], np.nan))
+    assert np.allclose(det, 4.5, rtol=2e-7, atol=0.0)  # the configured initial value
+    assert np.abs(g.to_points(fields["npzd_det"]) - 4.5).max() > 1e-3  # the biology did change it
