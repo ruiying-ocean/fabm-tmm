@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Run FABM biogeochemistry on ocean transport matrices"
 requires-python = ">=3.9"
 license = {text = "GPL-2.0-or-later"}
-dependencies = ["numpy", "scipy", "xarray", "pyyaml"]
+dependencies = ["numpy", "scipy", "xarray", "netcdf4", "pyyaml"]
 
 [tool.setuptools_scm]
 

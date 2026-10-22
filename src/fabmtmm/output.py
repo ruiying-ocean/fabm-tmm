@@ -1,0 +1,159 @@
+"""NetCDF mean output, restarts and the log of global totals. Files are written by rank 0 after a gather."""
+import logging
+from pathlib import Path
+
+import netCDF4
+import numpy as np
+
+DAYS_PER_YEAR = 360
+TIME_UNITS = "days since 0001-01-01 00:00:00"
+
+
+def _gather(columns, local):
+    """Concatenate per-rank arrays (last axis = points or columns) in global order on rank 0; None elsewhere."""
+    parts = columns.comm.gather(local, root=0)
+    if parts is None:
+        return None
+    return {k: np.concatenate([p[k] for p in parts], axis=-1) for k in local}
+
+
+def _bottom_surface(biology):
+    """(name, variable, local (ncol,) values) for every bottom, then every surface state variable."""
+    m = biology.model
+    return ([(v.output_name, v, m.bottom_state[i]) for i, v in enumerate(m.bottom_state_variables)]
+            + [(v.output_name, v, m.surface_state[i]) for i, v in enumerate(m.surface_state_variables)])
+
+
+def _create_coords(ds, grid):
+    ds.createDimension("z", grid.nz); ds.createDimension("lat", grid.lat.size); ds.createDimension("lon", grid.lon.size)
+    for name, dims, vals, units in (("z", ("z",), (grid.z_interface[:-1] + grid.z_interface[1:]) / 2, "m"),
+                                    ("lat", ("lat",), grid.lat, "degrees_north"), ("lon", ("lon",), grid.lon, "degrees_east")):
+        v = ds.createVariable(name, "f8", dims); v[:] = vals; v.units = units
+
+
+class MeanWriter:
+    """Time-weighted means of every interior tracer, bottom and surface state and the named diagnostics.
+
+    Means are stored as float32 (files stay small); restarts are float64. Call `add` BEFORE
+    `biology.conserved_totals()`, which recomputes FABM diagnostics at t = 0.
+    """
+
+    def __init__(self, path, grid, columns, biology, interval_days, diagnostics):
+        m = biology.model
+        # a diagnostic without a value is not saved by FABM (disabled), so it is not available
+        diags = {v.output_name: v for v in list(m.interior_diagnostic_variables) + list(m.horizontal_diagnostic_variables)
+                 if v.value is not None}
+        unknown = [d for d in diagnostics if d not in diags]
+        if unknown:
+            raise ValueError(f"unknown diagnostics {unknown}; available: {sorted(diags)}")
+        self.path, self.grid, self.columns, self.biology = Path(path), grid, columns, biology
+        self.interval = interval_days * 86400.0
+        self._diags = [diags[d] for d in diagnostics]
+        self._interior = set(biology.interior_names) | {v.output_name for v in self._diags if np.ndim(v.value) == 2}
+        self._sums = None
+        self._weight = 0.0
+
+    def _sample(self, c):
+        cols = self.columns
+        out = {n: np.asarray(v, dtype=float) for n, v in zip(self.biology.interior_names, c)}
+        for name, _, values in _bottom_surface(self.biology):
+            out[name] = np.array(values, dtype=float)
+        for v in self._diags:
+            val = np.asarray(v.value, dtype=float)
+            out[v.output_name] = cols.from_fabm(val) if val.ndim == 2 else val.copy()
+        return out
+
+    def add(self, c, dt):
+        """Accumulate one step of `dt` seconds. Tracers are taken from `c`, not from FABM (stale after repair);
+        bottom/surface states and diagnostics are read from FABM, so call this before `conserved_totals()`."""
+        s = self._sample(c)
+        if self._sums is None:
+            self._sums = {k: v * dt for k, v in s.items()}
+        else:
+            for k, v in s.items():
+                self._sums[k] += v * dt
+        self._weight += dt
+
+    def flush_if_due(self, t_years):
+        if self._sums is None or self._weight < self.interval * (1 - 1e-9):
+            return
+        means = _gather(self.columns, {k: v / self._weight for k, v in self._sums.items()})
+        end = t_years * DAYS_PER_YEAR
+        if means is not None:
+            self._write(means, end - self._weight / 86400.0, end)
+        self._sums, self._weight = None, 0.0
+
+    def _meta(self):
+        m = self.biology.model
+        meta = {n: (v.units, v.long_name) for n, v in zip(self.biology.interior_names, m.interior_state_variables)}
+        meta.update({n: (v.units, v.long_name) for n, v, _ in _bottom_surface(self.biology)})
+        meta.update({v.output_name: (v.units, v.long_name) for v in self._diags})
+        return meta
+
+    def _write(self, means, start, end):
+        grid = self.grid
+        meta = self._meta()
+        with netCDF4.Dataset(self.path, "a" if self.path.exists() else "w") as ds:
+            if "time" not in ds.dimensions:
+                ds.createDimension("time", None); ds.createDimension("bnds", 2)
+                _create_coords(ds, grid)
+                t = ds.createVariable("time", "f8", ("time",))
+                t.units, t.calendar, t.bounds = TIME_UNITS, "360_day", "time_bnds"
+                ds.createVariable("time_bnds", "f8", ("time", "bnds"))
+            n = len(ds["time"])
+            ds["time"][n] = (start + end) / 2
+            ds["time_bnds"][n, :] = [start, end]
+            for name, vals in means.items():
+                interior = name in self._interior
+                if name not in ds.variables:
+                    v = ds.createVariable(name, "f4", ("time", "z", "lat", "lon") if interior else ("time", "lat", "lon"),
+                                          fill_value=np.float32(np.nan))
+                    v.units, v.long_name = meta[name]
+                ds[name][n] = grid.from_points(vals) if interior else grid.from_columns(vals)
+
+
+def write_restart(path, t_years, c, biology, prepared):
+    """float64 restart: every interior tracer on (z, lat, lon), every bottom/surface variable on (lat, lon), NaN on dry."""
+    cols, grid = biology.columns, prepared.grid
+    local = {n: np.asarray(v, dtype=float) for n, v in zip(biology.interior_names, c)}
+    flat = {n: np.array(v, dtype=float) for n, _, v in _bottom_surface(biology)}
+    interior = _gather(cols, local)
+    horizontal = _gather(cols, flat)
+    if interior is None:
+        return
+    with netCDF4.Dataset(path, "w") as ds:
+        _create_coords(ds, grid)
+        ds.time_years, ds.prepared_source, ds.transport_timestep = float(t_years), prepared.source, float(prepared.dt)
+        meta = {n: v for n, v in zip(biology.interior_names, biology.model.interior_state_variables)}
+        for name, vals in interior.items():
+            v = ds.createVariable(name, "f8", ("z", "lat", "lon"), fill_value=np.nan)
+            v[:] = grid.from_points(vals); v.units, v.long_name = meta[name].units, meta[name].long_name
+        meta = {n: v for n, v, _ in _bottom_surface(biology)}
+        for name, vals in horizontal.items():
+            v = ds.createVariable(name, "f8", ("lat", "lon"), fill_value=np.nan)
+            v[:] = grid.from_columns(vals); v.units, v.long_name = meta[name].units, meta[name].long_name
+
+
+def read_restart(path, prepared):
+    """-> (t_years, interior, bottom): dicts name -> global (npoint,) / (ncol,) arrays. Surface variables are in `bottom`.
+    Raises ValueError if the restart was made for another circulation or transport time step."""
+    grid = prepared.grid
+    with netCDF4.Dataset(path) as ds:
+        if ds.prepared_source != prepared.source:
+            raise ValueError(f"restart {path} has prepared_source {ds.prepared_source!r}, not {prepared.source!r}")
+        if ds.transport_timestep != prepared.dt:
+            raise ValueError(f"restart {path} has transport_timestep {ds.transport_timestep}, not {prepared.dt}")
+        interior, bottom = {}, {}
+        for name, v in ds.variables.items():
+            if v.dimensions == ("z", "lat", "lon"):
+                interior[name] = grid.to_points(np.ma.filled(v[:], np.nan))
+            elif v.dimensions == ("lat", "lon") and name not in ("lat", "lon"):
+                bottom[name] = grid.to_columns(np.ma.filled(v[:], np.nan))
+        return float(ds.time_years), interior, bottom
+
+
+def log_totals(biology):
+    if biology.columns.comm.rank != 0:
+        return
+    for long_name, units, total, mean in biology.conserved_totals():
+        logging.getLogger().info(f"  total {long_name}: {total!r} {units} m3 (mean total {long_name}: {mean:.6g} {units})")
