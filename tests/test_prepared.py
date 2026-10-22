@@ -56,6 +56,6 @@ def test_check_detects_broken_matrix(tmp_path):
     g = toy_grid(); I = scipy.sparse.eye(g.npoint, format="csr")
     write_prepared(tmp_path, g, [I], [I], 28800.0, "toy", None)
     assert check_prepared(tmp_path)["Ae_mass"] == 0.0
-    bad = I.copy(); bad[0, 1] = 0.5
+    bad = (I + scipy.sparse.coo_array(([0.5], ([0], [1])), shape=I.shape)).tocsr()
     write_prepared(tmp_path, g, [bad], [I], 28800.0, "toy", None)
     assert check_prepared(tmp_path)["Ae_mass"] > 1e-3
