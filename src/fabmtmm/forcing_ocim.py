@@ -1,0 +1,65 @@
+"""Add forcing built from public data (ERA5, MERRA-2) to a prepared OCIM directory."""
+
+from pathlib import Path
+
+import numpy as np
+import xarray as xr
+
+from .prepared import read_prepared
+from .regrid import conservative, edges_from_centres
+
+YEARS = (1991, 2020)
+ERA5 = "Copernicus Climate Change Service (C3S) ERA5, CC-BY 4.0"
+MERRA2 = "NASA GMAO MERRA-2 M2TMNXADG, public (NASA data policy)"
+DUST = [f"DUDP00{n}" for n in range(1, 6)] + [f"DUWT00{n}" for n in range(1, 6)]
+
+
+def monthly_climatology(da, years=YEARS):
+    """(12, lat, lon) mean over the years for each calendar month; da has a time coordinate."""
+    t = da[[d for d in da.dims if d not in ("latitude", "longitude", "lat", "lon")][0]]
+    da = da.isel({t.name: ((t.dt.year >= years[0]) & (t.dt.year <= years[1])).values})
+    t = da[t.name]
+    if len(np.unique(t.dt.year)) != years[1] - years[0] + 1:
+        raise ValueError(f"data do not cover {years[0]}-{years[1]}")
+    return da.groupby(t.dt.month).mean()
+
+
+def _regrid_months(clim, grid, lat="latitude", lon="longitude"):
+    la, lo = clim[lat].values, clim[lon].values
+    la_e, lo_e = edges_from_centres(la, -90, 90), edges_from_centres(lo)
+    return conservative(clim.transpose(..., lat, lon).values, la_e, lo_e, grid)
+
+
+def add_public_forcing(prepared_dir, era5_dir, merra2_dir):
+    grid = read_prepared(prepared_dir).grid
+    era5_dir, merra2_dir = Path(era5_dir), Path(merra2_dir)
+    fields = {}  # name -> (values, units, source, long_name)
+
+    def era5(name, var, scale=1.0, nan=None):
+        with xr.open_dataset(era5_dir / f"{name}.nc") as ds:
+            da = ds[var].load()
+        if nan is not None:
+            da = da.fillna(nan)
+        return _regrid_months(monthly_climatology(da) * scale, grid)
+
+    fields["wind_speed"] = (era5("10m_wind_speed", "si10"), "m s-1", ERA5)
+    fields["ice_area_fraction"] = (era5("sea_ice_cover", "siconc", nan=0.0), "1", ERA5)
+    fields["shortwave"] = (era5("surface_net_solar_radiation", "ssr", scale=1 / 86400), "W m-2", ERA5)
+
+    files = sorted(merra2_dir.glob("**/*.nc4"))
+    totals = []
+    for f in files:
+        with xr.open_dataset(f) as ds:
+            totals.append(sum(ds[v] for v in DUST).isel(time=0, drop=True).expand_dims(time=ds.time.values[:1]).load())
+    dust = xr.concat(totals, "time")
+    fields["dust_deposition_flux"] = (
+        _regrid_months(monthly_climatology(dust), grid, "lat", "lon"), "kg m-2 s-1", MERRA2)
+
+    path = Path(prepared_dir) / "forcing.nc"
+    with xr.open_dataset(path) as ds:
+        forcing = ds.load()
+    for name, (values, units, source) in fields.items():
+        forcing[name] = (("time", "lat", "lon"), values, {
+            "units": units, "source": source, "license": source.split(", ", 1)[1]})
+    forcing = forcing.assign_coords(time=np.arange(1, 13))
+    forcing.to_netcdf(path)
