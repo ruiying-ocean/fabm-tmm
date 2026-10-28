@@ -41,10 +41,9 @@ def test_repair_keeps_what_the_model_lowers():
 
 
 @pytest.mark.parametrize("yaml", ["passive.yaml", "age.yaml"])
-@pytest.mark.parametrize("transport", ["tmm", "cpp"])
-def test_repair_same_on_1_and_3_ranks(mpiexec, tmp_path, transport, yaml):
-    one = mpiexec(1, MPI_CONSERVATION, tmp_path / "a", transport, yaml).stdout
-    three = mpiexec(3, MPI_CONSERVATION, tmp_path / "b", transport, yaml).stdout
+def test_repair_same_on_1_and_3_ranks(mpiexec, tmp_path, yaml):
+    one = mpiexec(1, MPI_CONSERVATION, tmp_path / "a", yaml).stdout
+    three = mpiexec(3, MPI_CONSERVATION, tmp_path / "b", yaml).stdout
     result = lambda out: [x for x in out.splitlines() if x.startswith("RESULT ")]
     assert len(result(one)) == 1 and result(one) == result(three)
 

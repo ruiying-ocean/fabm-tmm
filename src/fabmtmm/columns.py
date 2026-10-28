@@ -6,7 +6,7 @@ import numpy as np
 class LocalColumns:
     def __init__(self, grid, profile_config, comm):
         n = int(profile_config["lNumProfiles"])
-        if comm.allreduce(n, op=min) == 0:  # tmm4py gives some ranks zero profiles; all ranks must stop
+        if comm.allreduce(n, op=min) == 0:  # a rank without columns: all ranks must stop
             raise RuntimeError("more MPI ranks than water columns")
         self.comm = comm
         self.nz = grid.nz
@@ -17,8 +17,8 @@ class LocalColumns:
         start = grid.column_start[cols]
         p0 = start[0]
         self.npoint = int(length.sum())
-        # tmm4py's lStartIndices are 0-based and local to the rank
-        assert np.array_equal(profile_config["lStartIndices"], start - p0), "tmm4py profiles differ from prepared grid"
+        # lStartIndices are 0-based and local to the rank
+        assert np.array_equal(profile_config["lStartIndices"], start - p0), "profiles differ from prepared grid"
         assert np.array_equal(profile_config["lProfileLength"], length)
         pts = slice(p0, p0 + self.npoint)
         self._starts = start - p0

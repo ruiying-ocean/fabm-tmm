@@ -7,15 +7,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import petsc4py
-
-petsc4py.init([sys.argv[0]])
 import scipy.sparse
 from mpi4py import MPI
-from petsc4py import PETSc
 
 from fabmtmm.biology import Biology
 from fabmtmm.columns import LocalColumns
+from fabmtmm.cpp_transport import profile_config
 from fabmtmm.output import MeanWriter, write_restart
 from fabmtmm.prepared import read_prepared, write_prepared
 from helpers import toy_grid
@@ -30,14 +27,7 @@ if comm.rank == 0:
     write_prepared(prep, grid, [eye], [eye], 28800.0, "toy", None)
 comm.Barrier()
 circ = read_prepared(prep)
-os.chdir(prep)
-opts = PETSc.Options()
-for k, v in {**circ.tmm_options(), "-deltat_clock": 0.1, "-t0": 0, "-iter0": 0, "-max_steps": 1}.items():
-    opts.setValue(k[1:], v)
-import tmm4py
-
-tmm4py.initialize()
-cols = LocalColumns(grid, tmm4py.getProfileConfig(), comm)
+cols = LocalColumns(grid, profile_config(grid, comm), comm)
 data = Path(__file__).parent / "data"
 b = Biology(data / "npzd.yaml", cols, {"downwelling_photosynthetic_radiative_flux": 50.0,
                                        "surface_downwelling_photosynthetic_radiative_flux": 200.0}, 3600.0)

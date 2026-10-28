@@ -89,18 +89,6 @@ class PreparedCirculation:
     n_matrices: int
     source: str
 
-    def tmm_options(self):
-        d = str(self.path.resolve())
-        opts = {"-use_profiles": None, "-me": f"{d}/Ae", "-mi": f"{d}/Ai"}  # periodic: TMM adds "_" and the 2-digit month
-        if self.n_matrices == 12:
-            opts.update({
-                "-periodic_matrix": None,
-                "-matrix_cycle_period": "1.0",
-                "-matrix_num_per_period": "12",
-                "-matrix_periodic_times_file": f"{d}/periodic_times.bin",
-            })
-        return opts
-
 
 def _names(base, n):
     return [base] if n == 1 else [f"{base}_{m:02d}" for m in range(n)]

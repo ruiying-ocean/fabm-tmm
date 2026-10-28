@@ -1,4 +1,4 @@
-"""Read and write the PETSc binary files that tmm4py loads. Big-endian, no PETSc import."""
+"""Read and write PETSc binary files, the format of TMM's transport matrices. Big-endian, no PETSc import."""
 
 import numpy as np
 import scipy.sparse

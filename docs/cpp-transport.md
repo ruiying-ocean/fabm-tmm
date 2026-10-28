@@ -1,18 +1,12 @@
 # C++ transport
 
-The C++ backend is the default (`transport: cpp`). Set this in the run YAML to use the original tmm4py
-backend instead, for comparison:
+fabm-tmm steps the transport matrices with its own C++ core. A run YAML may say `transport: cpp`, the only
+value. The tmm4py backend, used to validate this one, was removed after commit 1160b1f: check out that commit
+to run against tmm4py again.
 
-```yaml
-transport: tmm
-```
-
-The run command, prepared circulation, FABM configuration, means and restart files are the same for both.
-`block_transport` applies only to the tmm4py backend.
-
-The C++ mode runs without tmm4py, PETSc/petsc4py or Numba. It still needs FABM/pyfabm, mpi4py, NumPy, SciPy,
+The C++ core needs no tmm4py, PETSc/petsc4py or Numba. fabm-tmm needs FABM/pyfabm, mpi4py, NumPy, SciPy,
 and the existing YAML/NetCDF readers. SciPy is used to prepare sparse matrix storage at startup; the timestep's
-matrix products run in C++. This implements the transport path used by fabm-tmm, not the complete tmm4py API.
+matrix products run in C++. It implements the transport path fabm-tmm uses, not the complete tmm4py API.
 
 ## Build
 
@@ -52,8 +46,9 @@ tolerances rather than requiring bitwise identity.
 ## Validation
 
 The tests compare against SciPy for one and three processes, one/four/43 tracers, steady and monthly matrices,
-changing sparsity, annual wraparound and remote implicit entries. Complete PlankTOM runs are compared with
-TMM with one and two biology substeps, including means, diagnostics and restarts. The repair test checks exact
+changing sparsity, annual wraparound and remote implicit entries. Before the tmm4py backend was removed, complete
+PlankTOM runs matched it with one and two biology substeps, including means, diagnostics and restarts (1e-11
+relative), and a one-tracer ideal age matched it bit for bit. The repair test checks exact
 agreement with the shared repair implementation and independence from the process count.
 
 See [the UVic comparison](validation/uvic-vs-fabmos.md) for full-model results and measured runtime.

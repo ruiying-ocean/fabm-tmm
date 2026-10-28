@@ -6,6 +6,7 @@ def repair(c, biology, columns):
     """Let FABM clip invalid tracer values, then rescale each tracer so the mass clipping added is taken back
     (as NEMO's trc_rad does). The transport matrices are not monotone, so each transport step makes some negative
     concentrations; clipping them without compensation would create mass. Works in place on the arrays in c.
+    CppTransport.repair is the fused version the run uses; tests hold the two to the same bits.
 
     Only raised values are compensated: the target content is that of min(before, after), so what a model lowers
     on purpose in check_state (iow/age zeroing the surface age, values above a maximum) stays removed.

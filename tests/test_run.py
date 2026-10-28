@@ -1,4 +1,4 @@
-"""The run loop and command line, on the toy circulation. Every run is its own process: tmm4py runs once per process."""
+"""The run loop and command line, on the toy circulation. Every run is its own process, as on the command line."""
 import shutil
 from pathlib import Path
 
@@ -65,12 +65,9 @@ def test_passive_content_conserved(mpiexec, tmp_path):
         assert len(ds["time"]) == 12  # 30-day means
 
 
-@pytest.mark.parametrize("transport", ["tmm", "cpp"])
-def test_1_and_3_ranks_agree(mpiexec, tmp_path, transport):
+def test_1_and_3_ranks_agree(mpiexec, tmp_path):
     for n in (1, 3):
         passive_setup(tmp_path / str(n))
-        cfg = tmp_path / str(n) / "run_passive.yaml"
-        cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": transport}))
         cli(mpiexec, n, "run", tmp_path / str(n) / "run_passive.yaml", tmp_path / str(n) / "out.nc", "--days", 90,
             "--save-restart", tmp_path / str(n) / "r.nc")
     _, one = restart_fields(tmp_path / "1/r.nc")
@@ -98,12 +95,9 @@ def test_restart_from_other_step_refused(mpiexec, tmp_path):
     assert r.returncode != 0 and "transport_timestep" in r.stderr
 
 
-@pytest.mark.parametrize("transport", ["tmm", "cpp"])
-def test_biology_error_stops_run(mpiexec, tmp_path, transport):
-    # tmm4py ignores exceptions raised in its callbacks: the run must still stop, on every rank
+def test_biology_error_stops_run(mpiexec, tmp_path):
+    # an error in the biology must stop the run on every rank
     passive_setup(tmp_path)
-    cfg = tmp_path / "run_passive.yaml"
-    cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": transport}))
     shutil.copy(DATA / "sinking.yaml", tmp_path / "passive.yaml")
     r = cli(mpiexec, 3, "run", tmp_path / "run_passive.yaml", tmp_path / "out.nc", "--days", 1, ok=False)
     assert r.returncode != 0 and "vertical movement" in r.stderr
@@ -140,12 +134,10 @@ def planktom_setup(work, planktom_dir, files=False, months=1):
     return cfg
 
 
-@pytest.mark.parametrize("transport", ["tmm", "cpp"])
-def test_planktom_restart_chain(mpiexec, tmp_path, planktom_dir, transport):
+def test_planktom_restart_chain(mpiexec, tmp_path, planktom_dir):
     # 3 + 3 steps of 8 h joined by a restart equal 6 steps in one run, interior and bottom (sediment) state alike.
     # The second segment reads the restart on 3 ranks (3/1/3 columns), so the restart slicing is tested too.
     cfg = planktom_setup(tmp_path, planktom_dir)
-    cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": transport}))
     cli(mpiexec, 1, "run", cfg, tmp_path / "a.nc", "--days", 1, "--save-restart", tmp_path / "r1.nc")
     cli(mpiexec, 3, "run", cfg, tmp_path / "b.nc", "--days", 1, "--restart", tmp_path / "r1.nc", "--save-restart", tmp_path / "r2.nc")
     cli(mpiexec, 1, "run", cfg, tmp_path / "c.nc", "--days", 2, "--save-restart", tmp_path / "rc.nc")
@@ -196,37 +188,3 @@ def test_substep_means_take_tracers_once_per_transport_step(mpiexec, tmp_path):
         det = g.to_points(np.ma.filled(ds["npzd_det"][0], np.nan))
     assert np.allclose(det, 4.5, rtol=2e-7, atol=0.0)  # the configured initial value
     assert np.abs(g.to_points(fields["npzd_det"]) - 4.5).max() > 1e-3  # the biology did change it
-
-
-def test_block_transport_equals_per_tracer_transport(mpiexec, tmp_path, planktom_dir):
-    # TMM's block transport (one MAIJ product for all 43 tracers) against its per-tracer loop, on 3 ranks with
-    # 12 different monthly matrices, so the wrappers must follow TMM's in-place interpolation of Ae and Ai
-    runs = {}
-    for block in (True, False):
-        cfg = planktom_setup(tmp_path / str(block), planktom_dir, months=12)
-        cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": "tmm", "block_transport": block}))
-        r = cli(mpiexec, 3, "run", cfg, tmp_path / str(block) / "m.nc", "--days", 2, "--interval-days", 1,
-                "--save-restart", tmp_path / str(block) / "r.nc")
-        totals = [float(line.split(": ")[2].split()[0]) for line in r.stderr.splitlines() if line.startswith("INFO:root:  total")]
-        runs[block] = r.stdout, totals, restart_fields(tmp_path / str(block) / "r.nc")[1]
-    assert "Block transport of 43 tracers" in runs[True][0], "libtmm.so lacks block transport: see docs/install-mac.md"
-    assert "Block transport" not in runs[False][0]
-    assert max_rel_diff(runs[True][2], runs[False][2]) <= 1e-12
-    assert len(runs[True][1]) == len(runs[False][1]) > 0
-    assert np.allclose(runs[True][1], runs[False][1], rtol=1e-14, atol=0.0)
-
-
-@pytest.mark.parametrize("substeps", [1, 2])
-def test_cpp_run_matches_tmm(mpiexec, tmp_path, planktom_dir, substeps):
-    results = {}
-    for transport in ("tmm", "cpp"):
-        work = tmp_path / transport
-        cfg = planktom_setup(work, planktom_dir, files=True, months=12)
-        cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": transport,
-                                       "biology_substeps": substeps, "output_diagnostics": ["total_carbon"]}))
-        cli(mpiexec, 3, "run", cfg, work / "out.nc", "--days", 32, "--interval-days", 16,
-            "--save-restart", work / "r.nc")
-        results[transport] = restart_fields(work / "r.nc")[1]
-    assert max_rel_diff(results["cpp"], results["tmm"]) < 1e-11
-    with xr.open_dataset(tmp_path / "cpp/out.nc") as cpp, xr.open_dataset(tmp_path / "tmm/out.nc") as tmm:
-        xr.testing.assert_allclose(cpp, tmm, rtol=2e-7, atol=0.0)

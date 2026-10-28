@@ -1,8 +1,7 @@
-"""One run segment: TMM or C++ transport, FABM biology, conservative repair, output."""
+"""One run segment: C++ transport of the transport matrices, FABM biology, conservative repair, output."""
 from __future__ import annotations
 
 import logging
-import os
 import time
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -13,7 +12,8 @@ import yaml
 
 from .biology import Biology
 from .columns import LocalColumns
-from .conservation import VirtualFlux, repair
+from .conservation import VirtualFlux
+from .cpp_transport import CppTransport, profile_config
 from .inputs import InputField, parse_input_spec
 from .output import MeanWriter, log_totals, read_restart, write_restart
 from .prepared import SECONDS_PER_YEAR, read_prepared
@@ -30,8 +30,7 @@ class RunConfig:
     virtual_flux: str | None = None  # "path:variable" of precipitation minus evaporation (m s-1)
     initial_state: str | None = None  # NetCDF with <instance>_<var> on the grid; other tracers keep FABM's values
     output_diagnostics: list = field(default_factory=list)
-    block_transport: bool = True  # -tmm_block_transport: all tracers in one product (patched libtmm; others ignore it)
-    transport: str = "cpp"  # batched C++ core without tmm4py or PETSc; "tmm" runs tmm4py, kept for comparison
+    transport: str = "cpp"  # the only transport; configs may name it (the tmm4py backend was removed after 1160b1f)
 
     @classmethod
     def from_yaml(cls, path):
@@ -66,8 +65,8 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     """Run 360*years + days days from t = 0 or from `restart`; means of each interval go to `output`. One run per process."""
     from mpi4py import MPI
 
-    if config.transport not in ("tmm", "cpp"):
-        raise ValueError(f"unknown transport {config.transport!r}; choose 'tmm' or 'cpp'")
+    if config.transport != "cpp":
+        raise ValueError(f"transport {config.transport!r} is not available: only 'cpp' (tmm4py was removed after commit 1160b1f)")
     comm = MPI.COMM_WORLD
     prepared = read_prepared(config.circulation)
     grid = prepared.grid
@@ -78,31 +77,11 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     if comm.rank == 0 and (360 * years + days) % interval_days:
         log.warning(f"the run does not end on a {interval_days}-day output interval; its last partial interval is not written")
     t0 = 0.0
-    if restart is not None:  # before tmm4py starts: a mismatched restart is refused at once on every rank
+    if restart is not None:  # before any setup: a mismatched restart is refused at once on every rank
         t0, interior, horizontal = read_restart(restart, prepared)
+    dt = prepared.dt / SECONDS_PER_YEAR
 
-    if config.transport == "cpp":
-        from .cpp_transport import CppTransport, profile_config
-
-        iter0, time0, dt = 0, t0, prepared.dt / SECONDS_PER_YEAR
-        profiles = profile_config(grid, comm)
-    else:
-        from petsc4py import PETSc
-
-        opts = PETSc.Options()
-        for k, v in {**prepared.tmm_options(), "-external_forcing": None, "-deltat_clock": prepared.dt / SECONDS_PER_YEAR,
-                     "-t0": t0, "-iter0": 0, "-max_steps": nsteps, "-tmm_block_transport": config.block_transport}.items():
-            opts.setValue(k[1:], v)
-        import tmm4py
-
-        cwd = os.getcwd()
-        os.chdir(prepared.path)  # -use_profiles reads the index files from the working directory
-        try:
-            iter0, _, time0, dt = tmm4py.initialize()
-        finally:
-            os.chdir(cwd)
-        profiles = tmm4py.getProfileConfig()
-    columns = LocalColumns(grid, profiles, comm)
+    columns = LocalColumns(grid, profile_config(grid, comm), comm)
     inputs = {name: _input(spec, config.circulation, grid, columns) for name, spec in config.inputs.items()}
     nsub = config.biology_substeps
     biology = Biology(config.fabm_yaml, columns, inputs, prepared.dt / nsub, diagnostics=config.output_diagnostics)
@@ -111,31 +90,11 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
         path, variable = parse_input_spec(config.virtual_flux, config.circulation)
         vflux = VirtualFlux(InputField.load(path, variable, grid, columns, "horizontal"), biology, columns)
 
-    if config.transport == "cpp":
-        state = CppTransport(prepared, columns, len(biology.interior_names))
-    else:
-        opts.setValue("numtracers", len(biology.interior_names))
-        state = tmm4py.TMMState()
-        state.create()
-        state.setFromOptions(prefix="", doOutput=False)
-
-    failed = []
+    state = CppTransport(prepared, columns, len(biology.interior_names))
 
     def sample(k, dt_bio):
         # as pygetm's time averages in fabmos: states the steps start from; transported tracers only at transport steps
         writer.add(biology.get_interior() if k == 0 else None, dt_bio, nsub * dt_bio)
-
-    def calc(tc, Iter, iLoop, state):
-        try:
-            for q, d in zip(state.qef, biology.step(state.c, tc, nsub, vflux, sample)):
-                q[:] = d
-        except Exception as e:  # tmm4py prints and ignores exceptions raised in callbacks; re-raised after forcingUpdate
-            failed.append(e)
-
-    if config.transport == "tmm":
-        state.setIniExternalForcingFunction(lambda *args: None)  # tmm4py requires all three
-        state.setCalcExternalForcingFunction(calc)
-        state.setFinExternalForcingFunction(lambda *args: None)
 
     p0 = grid.column_start[columns.first_column]
     points = slice(p0, p0 + columns.npoint)
@@ -171,23 +130,14 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     log_totals(biology)
     start = time.time()
     for i in range(1, nsteps + 1):
-        tc, tf, Iter = time0 + (i - 1) * dt, time0 + i * dt, iter0 + i - 1
-        if config.transport == "cpp":
-            state.begin(m.interior_state)
-            biology.advance(tc, nsub, vflux, sample)
-            state.step(tc, m.interior_state)
-            state.repair(biology)
-        else:
-            tmm4py.updateTMs(tc)
-            state.forcingUpdate(tc, Iter, i)  # biology: qef = c_bio - c
-            if failed:
-                raise failed[0]
-            state.timeStep(tc, Iter, i)  # c = Ai (Ae c + qef)
-            repair(state.c, biology, columns)
-            state.timeStepPost(tf, Iter, i)
+        tc, tf = t0 + (i - 1) * dt, t0 + i * dt
+        state.begin(m.interior_state)
+        biology.advance(tc, nsub, vflux, sample)
+        state.step(tc, m.interior_state)  # c = Ai (Ae c + c_bio - c)
+        state.repair(biology)
         if writer.flush_if_due(tf):
             biology.set_interior(state.c)  # FABM holds repair's clipped, not yet rescaled values
             log_totals(biology)
     log.info(f"Time spent in main loop: {time.time() - start:.1f} s")
     if save_restart is not None:
-        write_restart(save_restart, time0 + nsteps * dt, state.c, biology, prepared)
+        write_restart(save_restart, t0 + nsteps * dt, state.c, biology, prepared)
