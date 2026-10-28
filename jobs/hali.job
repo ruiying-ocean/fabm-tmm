@@ -23,6 +23,7 @@
 #   SPINUP_MEAN_DAYS  7200 averaging interval during the spin-up (twenty 360-day years)
 #   FINAL_YEARS       5    further years with monthly (30-day) means
 #   MPIRUN_FLAGS      extra options for mpiexec, if the environment's MPI needs any
+#   FABMTMM_PLANKTOM  fabm-planktom checkout built into the FABM library; its commit is logged (none if unset)
 [ -r /etc/profile ] && . /etc/profile
 ENV_BIN=${ENV_BIN:-$HOME/miniforge3/envs/fabm-tmm/bin}
 SPINUP_YEARS=${SPINUP_YEARS:-200}
@@ -45,7 +46,7 @@ fi
 PKG=$("$ENV_BIN/python" -c 'import fabmtmm, pathlib; print(pathlib.Path(fabmtmm.__file__).parent)')
 echo "host $(hostname), partition ${SLURM_JOB_PARTITION:-none}, $NTASKS tasks, $(date)"
 echo "fabm-tmm: $(git -C "$PKG" log -1 --oneline 2>/dev/null)"
-echo "fabm-planktom (uea models): $(git -C "$HOME/fabm-planktom-fabmtmm" log -1 --oneline 2>/dev/null)"
+[ -n "${FABMTMM_PLANKTOM:-}" ] && echo "fabm-planktom (uea models): $(git -C "$FABMTMM_PLANKTOM" log -1 --oneline 2>/dev/null)"
 echo "config: $CONFIG"
 
 # segment FIRST_YEAR LAST_YEAR OUTPUT_INTERVAL_DAYS

@@ -35,4 +35,8 @@ def mpiexec():
 
 @pytest.fixture
 def planktom_dir():
-    return Path.home() / "fabm-planktom-fabmtmm"
+    """The fabm-planktom checkout named by FABMTMM_PLANKTOM; tests that need it are skipped when it is unset."""
+    path = os.environ.get("FABMTMM_PLANKTOM")
+    if not path:
+        pytest.skip("set FABMTMM_PLANKTOM to a fabm-planktom checkout to run the PlankTOM tests")
+    return Path(path).expanduser()

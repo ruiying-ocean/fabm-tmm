@@ -1,5 +1,6 @@
 #!/bin/sh
-# Fast incremental rebuild of the FABM library (fabm_tmm) with the uea models.
+# Fast incremental rebuild of the FABM library (fabm_tmm); fabm-planktom's uea (PlankTOM) models are built in
+# when FABMTMM_PLANKTOM names a fabm-planktom checkout.
 #
 # pip install -e . runs cmake in a throwaway directory; this script keeps the
 # build state under .dev-build/ so later runs recompile only changed sources.
@@ -26,17 +27,19 @@ DEST=$ROOT/src/fabmtmm
 BUILDDIR=$ROOT/.dev-build/fabm_tmm
 flags='-DPYFABM_DEFINITIONS=_FABM_DIMENSION_COUNT_=2;_FABM_DEPTH_DIMENSION_INDEX_=2;_FABM_MASK_TYPE_=integer;_FABM_MASKED_VALUE_=0;_FABM_BOTTOM_INDEX_=-1'
 
-if [ ! -f "$BUILDDIR/CMakeCache.txt" ]; then
-    echo ">>> Configuring fabm_tmm"
-    cmake -B "$BUILDDIR" -S "$SRC" \
-          -DPYFABM_NAME=fabm_tmm \
-          -DPYFABM_DIR="$DEST" \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DFABM_EXTRA_INSTITUTES=uea \
-          -DFABM_UEA_BASE="$HOME/fabm-planktom-fabmtmm" \
-          "$flags"
+if [ -n "$FABMTMM_PLANKTOM" ] && [ ! -d "$FABMTMM_PLANKTOM" ]; then
+    echo "FABMTMM_PLANKTOM=$FABMTMM_PLANKTOM is not a directory" >&2; exit 1
 fi
-rm -f "$DEST"/libfabm_*  # a pip install -e . build lacks uea
+echo ">>> Configuring fabm_tmm (uea models: ${FABMTMM_PLANKTOM:-none})"
+# configured every time, so setting or changing FABMTMM_PLANKTOM takes effect; unchanged sources are not recompiled
+cmake -B "$BUILDDIR" -S "$SRC" \
+      -DPYFABM_NAME=fabm_tmm \
+      -DPYFABM_DIR="$DEST" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DFABM_EXTRA_INSTITUTES="${FABMTMM_PLANKTOM:+uea}" \
+      -DFABM_UEA_BASE="$FABMTMM_PLANKTOM" \
+      "$flags" > /dev/null
+rm -f "$DEST"/libfabm_*  # the library of a pip install -e . may have other models
 echo ">>> Building fabm_tmm"
 cmake --build "$BUILDDIR" --config Release --parallel
 

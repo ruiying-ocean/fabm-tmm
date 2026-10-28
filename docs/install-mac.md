@@ -21,21 +21,22 @@ install_name_tool -add_rpath $ENV/lib $T
 codesign -f -s - $T $ENV/lib/libtmm.so
 $PY -c "import tmm4py, petsc4py, mpi4py, scipy, xarray, pyocim"
 
-# 3. PlankTOM inputs: worktree plus its mocsy submodule
-git -C ~/fabm-planktom worktree add -b fabm-tmm-inputs ~/fabm-planktom-fabmtmm main
-git -C ~/fabm-planktom-fabmtmm submodule update --init
+# 3. Optional, for PlankTOM runs and tests: name a fabm-planktom checkout (with its mocsy submodule).
+#    Without FABMTMM_PLANKTOM the library is plain FABM and the PlankTOM tests are skipped.
+export FABMTMM_PLANKTOM=~/fabm-planktom
+git -C $FABMTMM_PLANKTOM submodule update --init
 
 # 4. fabm-tmm
 cd ~/fabm-tmm
 git submodule update --init --recursive
-cp setup.cfg.example setup.cfg
 $PY -m pip install --no-deps ./extern/fabm
 $PY -m pip install --no-deps -e .
-./dev_rebuild.sh        # builds the uea-enabled library; sets PATH and SDKROOT itself
+./dev_rebuild.sh        # builds the library (with the uea models if FABMTMM_PLANKTOM is set); sets PATH and SDKROOT itself
 $PY -m pytest tests -q
 ```
 
-Rerun `./dev_rebuild.sh` after any `pip install -e .`, which replaces the library with one without the uea models.
+Rerun `./dev_rebuild.sh` after any `pip install -e .`, which replaces the library with one without the uea models,
+and after changing `FABMTMM_PLANKTOM`.
 
 ## Block transport (patched libtmm)
 
@@ -59,6 +60,6 @@ On this Mac the original is kept as `$ENV/lib/libtmm.so.orig`.
 
 ## C++ transport without tmm4py
 
-`./dev_rebuild.sh` also builds the C++ transport library. Select `transport: cpp` in the run YAML to use it;
-this mode does not require the TMM library, PETSc or Numba. The original `transport: tmm` remains the default.
+`./dev_rebuild.sh` also builds the C++ transport library. `transport: cpp`, the default, uses it and does not
+require the TMM library, PETSc or Numba. `transport: tmm` selects the original tmm4py backend.
 See [C++ transport](cpp-transport.md) for the build command, supported inputs and validation.
