@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
@@ -54,25 +55,17 @@ void tmm_add_biology(std::int64_t rows, int tracers, std::int64_t stride, const 
         }
 }
 
-void tmm_prepare_repair(std::int64_t rows, int tracers, std::int64_t stride, const std::int64_t* wet,
-                        const double* volume, const double* packed, double* fabm, double* weighted)
-{
-    for (std::int64_t row = 0; row < rows; ++row)
-        for (int tracer = 0; tracer < tracers; ++tracer) {
-            const double value = packed[row * tracers + tracer];
-            fabm[tracer * stride + wet[row]] = value;
-            weighted[tracer * rows + row] = volume[row] * value;
-        }
-}
-
+// weighted rows [0, tracers): volume * min(old, new), the content repair keeps (lowering by FABM is not undone);
+// rows [tracers, 2 tracers): volume * new
 void tmm_finish_repair(std::int64_t rows, int tracers, std::int64_t stride, const std::int64_t* wet,
                        const double* volume, const double* fabm, double* packed, double* weighted)
 {
     for (std::int64_t row = 0; row < rows; ++row)
         for (int tracer = 0; tracer < tracers; ++tracer) {
-            const double value = fabm[tracer * stride + wet[row]];
+            const double old = packed[row * tracers + tracer], value = fabm[tracer * stride + wet[row]];
             packed[row * tracers + tracer] = value;
-            weighted[tracer * rows + row] = volume[row] * value;
+            weighted[tracer * rows + row] = volume[row] * std::min(old, value);
+            weighted[(tracers + tracer) * rows + row] = volume[row] * value;
         }
 }
 

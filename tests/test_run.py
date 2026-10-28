@@ -204,7 +204,7 @@ def test_block_transport_equals_per_tracer_transport(mpiexec, tmp_path, planktom
     runs = {}
     for block in (True, False):
         cfg = planktom_setup(tmp_path / str(block), planktom_dir, months=12)
-        cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "block_transport": block}))
+        cfg.write_text(yaml.safe_dump({**yaml.safe_load(cfg.read_text()), "transport": "tmm", "block_transport": block}))
         r = cli(mpiexec, 3, "run", cfg, tmp_path / str(block) / "m.nc", "--days", 2, "--interval-days", 1,
                 "--save-restart", tmp_path / str(block) / "r.nc")
         totals = [float(line.split(": ")[2].split()[0]) for line in r.stderr.splitlines() if line.startswith("INFO:root:  total")]

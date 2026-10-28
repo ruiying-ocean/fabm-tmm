@@ -31,7 +31,7 @@ class RunConfig:
     initial_state: str | None = None  # NetCDF with <instance>_<var> on the grid; other tracers keep FABM's values
     output_diagnostics: list = field(default_factory=list)
     block_transport: bool = True  # -tmm_block_transport: all tracers in one product (patched libtmm; others ignore it)
-    transport: str = "tmm"  # "cpp" uses the batched C++ core without tmm4py or PETSc
+    transport: str = "cpp"  # batched C++ core without tmm4py or PETSc; "tmm" runs tmm4py, kept for comparison
 
     @classmethod
     def from_yaml(cls, path):

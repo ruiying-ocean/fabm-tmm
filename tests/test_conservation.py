@@ -27,10 +27,24 @@ def test_repair_removes_negatives_and_keeps_content():
     assert abs(content(cols, c) - before)[0] < 1e-14 * before[0]
 
 
+def test_repair_keeps_what_the_model_lowers():
+    # iow/age zeroes the surface age in check_state: a sink, not a clip to compensate
+    g = toy_grid(); cols = serial_columns(g)
+    b = Biology(DATA / "age.yaml", cols, {}, 3600.0)
+    old = np.random.default_rng(0).uniform(-0.3, 1.0, g.npoint)
+    c = [old.copy()]
+    repair(c, b, cols)
+    surface = g.point_k == 0
+    kept = content(cols, [np.minimum(old, np.where(surface, 0.0, np.maximum(old, 0.0)))])
+    assert np.all(c[0][surface] == 0) and c[0].min() >= 0
+    assert abs(content(cols, c) - kept)[0] < 1e-14 * kept[0]
+
+
+@pytest.mark.parametrize("yaml", ["passive.yaml", "age.yaml"])
 @pytest.mark.parametrize("transport", ["tmm", "cpp"])
-def test_repair_same_on_1_and_3_ranks(mpiexec, tmp_path, transport):
-    one = mpiexec(1, MPI_CONSERVATION, tmp_path / "a", transport).stdout
-    three = mpiexec(3, MPI_CONSERVATION, tmp_path / "b", transport).stdout
+def test_repair_same_on_1_and_3_ranks(mpiexec, tmp_path, transport, yaml):
+    one = mpiexec(1, MPI_CONSERVATION, tmp_path / "a", transport, yaml).stdout
+    three = mpiexec(3, MPI_CONSERVATION, tmp_path / "b", transport, yaml).stdout
     result = lambda out: [x for x in out.splitlines() if x.startswith("RESULT ")]
     assert len(result(one)) == 1 and result(one) == result(three)
 

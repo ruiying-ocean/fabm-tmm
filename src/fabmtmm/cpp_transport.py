@@ -26,7 +26,6 @@ def _kernels():
         "tmm_pack_rows": [i64, i32, longs, doubles, doubles],
         "tmm_to_fabm": [i64, i32, i64, longs, doubles, doubles],
         "tmm_add_biology": [i64, i32, i64, longs, doubles, doubles, doubles],
-        "tmm_prepare_repair": [i64, i32, i64, longs, doubles, doubles, doubles, doubles],
         "tmm_finish_repair": [i64, i32, i64, longs, doubles, doubles, doubles, doubles],
         "tmm_scale": [i64, i32, doubles, doubles],
     }.items():
@@ -129,7 +128,7 @@ class CppTransport:
         self.stride = columns.nz * columns.ncol
         self.wet = np.ascontiguousarray(columns.k * columns.ncol + columns.point_column, dtype=np.int64)
         self.columns = columns
-        self.weighted = np.empty((tracers, columns.npoint))
+        self.weighted = np.empty((2 * tracers, columns.npoint))
         self.lib = _kernels()
 
     def begin(self, fabm):
@@ -150,13 +149,10 @@ class CppTransport:
     def repair(self, biology):
         """The shared repair algorithm, with fused transfers and identical NumPy column reductions."""
         m, cols = biology.model, self.columns
-        self.lib.tmm_prepare_repair(self.rows, self.tracers, self.stride, self.wet, cols.volume,
-                                    self.explicit.local, m.interior_state, self.weighted)
-        before = cols.column_sums(self.weighted)
+        self.lib.tmm_to_fabm(self.rows, self.tracers, self.stride, self.wet, self.explicit.local, m.interior_state)
         m.check_state(True)
         self.lib.tmm_finish_repair(self.rows, self.tracers, self.stride, self.wet, cols.volume,
                                    m.interior_state, self.explicit.local, self.weighted)
-        after = cols.column_sums(self.weighted)
-        before, after = np.split(cols.global_column_sums(np.vstack([before, after])), 2)
-        scale = np.divide(before, after, out=np.ones_like(before), where=(before > 0.0) & (after > 0.0))
+        kept, after = np.split(cols.global_column_sums(cols.column_sums(self.weighted)), 2)
+        scale = np.divide(kept, after, out=np.ones_like(kept), where=(kept > 0.0) & (after > 0.0))
         self.lib.tmm_scale(self.rows, self.tracers, scale, self.explicit.local)

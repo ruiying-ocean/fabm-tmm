@@ -1,14 +1,14 @@
 # C++ transport
 
-Set this in the existing run YAML to use the C++ backend:
+The C++ backend is the default (`transport: cpp`). Set this in the run YAML to use the original tmm4py
+backend instead, for comparison:
 
 ```yaml
-transport: cpp
+transport: tmm
 ```
 
-The run command, prepared circulation, FABM configuration, means and restart files are unchanged. The default
-is `transport: tmm`, which retains the original tmm4py backend for comparison. `block_transport` applies only
-to that original backend.
+The run command, prepared circulation, FABM configuration, means and restart files are the same for both.
+`block_transport` applies only to the tmm4py backend.
 
 The C++ mode runs without tmm4py, PETSc/petsc4py or Numba. It still needs FABM/pyfabm, mpi4py, NumPy, SciPy,
 and the existing YAML/NetCDF readers. SciPy is used to prepare sparse matrix storage at startup; the timestep's
@@ -60,5 +60,6 @@ See [the UVic comparison](validation/uvic-vs-fabmos.md) for full-model results a
 
 On this Mac, three alternating four-process UVic runs gave median loop times of 10.0 s for C++, 10.642 s for
 fabmos and 12.8 s for patched TMM over 30 model days. C++ used about 6% less loop time than fabmos. All 47 targeted
-tests passed, and full-model means, restarts and totals agreed within the existing tolerances. Longer runs,
-Linux builds and scaling across machines remain untested.
+tests passed, and full-model means, restarts and totals agreed within the existing tolerances. On HALI
+(Linux, 32 ranks), a 205-year OCIM2 PlankTOM spin-up ran with the C++ backend; that environment has no tmm4py
+or PETSc, so it was not compared with TMM there.

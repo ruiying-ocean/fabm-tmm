@@ -1,6 +1,6 @@
 """Repair on tmm4py's own decomposition of the toy grid.
 
-Usage: mpiexec -n N python mpi_conservation.py WORKDIR   (last stdout line: hex of the repaired state, rank 0)
+Usage: mpiexec -n N python mpi_conservation.py WORKDIR [tmm|cpp] [FABM yaml in data/]   (last stdout line: hex of the repaired state, rank 0)
 """
 import os
 import sys
@@ -18,6 +18,7 @@ from helpers import toy_grid
 comm = MPI.COMM_WORLD
 workdir = sys.argv[1]
 transport = sys.argv[2] if len(sys.argv) > 2 else "tmm"
+yaml = sys.argv[3] if len(sys.argv) > 3 else "passive.yaml"
 grid = toy_grid()
 if comm.rank == 0:
     eye = scipy.sparse.identity(grid.npoint, format="csr")
@@ -45,7 +46,7 @@ else:
     cols = LocalColumns(grid, tmm4py.getProfileConfig(), comm)
 if comm.size == 3:
     assert comm.allgather(cols.ncol) == [3, 1, 3]
-bio = Biology(os.path.join(os.path.dirname(__file__), "data/passive.yaml"), cols, {}, 3600.0)
+bio = Biology(os.path.join(os.path.dirname(__file__), "data", yaml), cols, {}, 3600.0)
 
 # huge positive values with a few negatives: the content of each column is large and rounding depends on grouping
 rng = np.random.default_rng(1)

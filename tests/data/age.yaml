@@ -1,0 +1,5 @@
+instances:
+  age:
+    model: iow/age
+    parameters:
+      track_surface_age: true   # check_state sets the surface age to zero
