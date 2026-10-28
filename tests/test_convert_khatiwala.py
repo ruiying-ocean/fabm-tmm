@@ -137,3 +137,15 @@ def test_toy_pe_hand_calculation(tmp_path, relax):
     area = np.zeros(wet.shape); area[wet] = g.area
     expect = raw - (raw.mean(0) * area).sum() / area.sum()
     assert np.allclose(f.pe.values[:, wet], expect[:, wet], rtol=1e-12, atol=1e-20)
+
+
+def test_genie_input_file_and_year_length(tmp_path):
+    pkg = toy_package(tmp_path)
+    bgc = pkg / "BiogeochemData"
+    qsr = scipy.io.loadmat(bgc / "MEDUSA_input_data.mat")["qsr"]  # (x, y, month)
+    (bgc / "MEDUSA_input_data.mat").rename(bgc / "GENIEX_input_data.mat")  # as GENIE packages name it
+    convert_khatiwala(pkg, tmp_path / "out", dt=28800.0, year_days=365.25)
+    assert read_prepared(tmp_path / "out").year_days == 365.25
+    with xr.open_dataset(tmp_path / "out/forcing.nc") as f:
+        assert f.shortwave.attrs["source"].startswith("BiogeochemData/GENIEX_input_data.mat")
+        assert f.shortwave.values[3, 2, 1] == qsr[1, 2, 3]

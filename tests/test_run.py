@@ -15,18 +15,18 @@ from fabmtmm.prepared import write_prepared
 DATA = Path(__file__).parent / "data"
 
 
-def prepare(directory, dt=28800.0, months=1):
+def prepare(directory, dt=28800.0, months=1, year_days=360.0):
     g = toy_grid()
     Ae, Ai = zip(*(ocim_step_matrices(conservative_operator(g, m), np.repeat(np.arange(g.ncol), g.column_length), g.volume, dt)
                    for m in range(months)))
-    write_prepared(directory, g, Ae, Ai, dt, "toy", None)
+    write_prepared(directory, g, Ae, Ai, dt, "toy", None, year_days)
     return g
 
 
-def passive_setup(work, dt=28800.0):
+def passive_setup(work, dt=28800.0, year_days=360.0):
     """run_passive.yaml next to the toy circulation, passive.yaml and a non-uniform initial state."""
     work.mkdir(parents=True, exist_ok=True)
-    g = prepare(work / "prepared", dt)
+    g = prepare(work / "prepared", dt, year_days=year_days)
     for name in ("run_passive.yaml", "passive.yaml"):
         shutil.copy(DATA / name, work / name)
     c0 = np.random.default_rng(4).uniform(0.5, 1.5, g.npoint)
@@ -93,6 +93,18 @@ def test_restart_from_other_step_refused(mpiexec, tmp_path):
     passive_setup(tmp_path / "b", dt=57600.0)
     r = cli(mpiexec, 1, "run", tmp_path / "b/run_passive.yaml", tmp_path / "b/out.nc", "--days", 2, "--restart", tmp_path / "r.nc", ok=False)
     assert r.returncode != 0 and "transport_timestep" in r.stderr
+
+
+def test_years_follow_the_circulation_year(mpiexec, tmp_path):
+    passive_setup(tmp_path / "a", dt=21600.0, year_days=365.25)  # 1461 steps per year
+    cli(mpiexec, 1, "run", tmp_path / "a/run_passive.yaml", tmp_path / "a/out.nc", "--years", 1, "--interval-days", 365.25,
+        "--save-restart", tmp_path / "a/r.nc")
+    assert abs(restart_fields(tmp_path / "a/r.nc")[0] - 1.0) < 1e-12
+    with netCDF4.Dataset(tmp_path / "a/out.nc") as ds:
+        assert ds["time"].calendar == "julian" and list(ds["time_bnds"][:].ravel()) == [0.0, 365.25]
+    passive_setup(tmp_path / "b", year_days=365.25)  # 28800 s steps do not fill a 365.25-day year
+    r = cli(mpiexec, 1, "run", tmp_path / "b/run_passive.yaml", tmp_path / "b/out.nc", "--years", 1, ok=False)
+    assert r.returncode != 0 and "not a positive whole number" in r.stderr
 
 
 def test_biology_error_stops_run(mpiexec, tmp_path):

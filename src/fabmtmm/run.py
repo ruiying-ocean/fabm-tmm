@@ -16,7 +16,7 @@ from .conservation import VirtualFlux
 from .cpp_transport import CppTransport, profile_config
 from .inputs import InputField, parse_input_spec
 from .output import MeanWriter, log_totals, read_restart, write_restart
-from .prepared import SECONDS_PER_YEAR, read_prepared
+from .prepared import read_prepared
 
 log = logging.getLogger()
 
@@ -62,7 +62,8 @@ def _input(spec, base, grid, columns):
 
 
 def run(config, output, years, days=0, restart=None, save_restart=None, interval_days=30):
-    """Run 360*years + days days from t = 0 or from `restart`; means of each interval go to `output`. One run per process."""
+    """Run `years` years (of the circulation's year length) plus `days` days from t = 0 or from `restart`; means of each
+    interval go to `output`. One run per process."""
     from mpi4py import MPI
 
     if config.transport != "cpp":
@@ -70,21 +71,24 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     comm = MPI.COMM_WORLD
     prepared = read_prepared(config.circulation)
     grid = prepared.grid
-    nsteps = (360 * years + days) * 86400 / prepared.dt
-    if nsteps < 1 or nsteps != round(nsteps):
-        raise ValueError(f"{years} years and {days} days are not a positive whole number of {prepared.dt} s transport steps")
+    ndays = prepared.year_days * years + days
+    nsteps = ndays * 86400 / prepared.dt
+    if nsteps < 1 or abs(nsteps - round(nsteps)) > 1e-9 * nsteps:
+        raise ValueError(f"{years} years of {prepared.year_days} days and {days} days are not a positive whole number "
+                         f"of {prepared.dt} s transport steps")
     nsteps = round(nsteps)
-    if comm.rank == 0 and (360 * years + days) % interval_days:
+    if comm.rank == 0 and ndays % interval_days:
         log.warning(f"the run does not end on a {interval_days}-day output interval; its last partial interval is not written")
     t0 = 0.0
     if restart is not None:  # before any setup: a mismatched restart is refused at once on every rank
         t0, interior, horizontal = read_restart(restart, prepared)
-    dt = prepared.dt / SECONDS_PER_YEAR
+    dt = prepared.dt / (prepared.year_days * 86400)
 
     columns = LocalColumns(grid, profile_config(grid, comm), comm)
     inputs = {name: _input(spec, config.circulation, grid, columns) for name, spec in config.inputs.items()}
     nsub = config.biology_substeps
-    biology = Biology(config.fabm_yaml, columns, inputs, prepared.dt / nsub, diagnostics=config.output_diagnostics)
+    biology = Biology(config.fabm_yaml, columns, inputs, prepared.dt / nsub, diagnostics=config.output_diagnostics,
+                      year_days=prepared.year_days)
     vflux = None
     if config.virtual_flux:
         path, variable = parse_input_spec(config.virtual_flux, config.circulation)
@@ -125,7 +129,7 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     for x, v in zip(state.c, c0):
         x[:] = v
 
-    writer = MeanWriter(output, grid, columns, biology, interval_days, config.output_diagnostics)
+    writer = MeanWriter(output, grid, columns, biology, interval_days, config.output_diagnostics, prepared.year_days)
     biology.set_interior(state.c)
     log_totals(biology)
     start = time.time()

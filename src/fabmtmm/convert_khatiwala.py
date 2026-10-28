@@ -14,14 +14,16 @@ log = logging.getLogger(__name__)
 
 # (output name, file, variable, units)
 FORCING_3D = [("temperature", "GCM/Theta_gcm.mat", "Tgcm", "degC"), ("salinity", "GCM/Salt_gcm.mat", "Sgcm", "PSU/1")]
+# 2D: (output name, candidate files, variable, units), the first file present is read; GENIE packages (muffin.forge
+# tools/package_tmm.py) name MEDUSA's input file GENIEX_input_data.mat
 FORCING_2D = [
-    ("wind_speed", "BiogeochemData/wind_speed.mat", "windspeed", "m s-1"),
-    ("ice_area_fraction", "BiogeochemData/ice_fraction.mat", "Fice", "1"),
-    ("shortwave", "BiogeochemData/MEDUSA_input_data.mat", "qsr", "W m-2"),
+    ("wind_speed", ("BiogeochemData/wind_speed.mat",), "windspeed", "m s-1"),
+    ("ice_area_fraction", ("BiogeochemData/ice_fraction.mat",), "Fice", "1"),
+    ("shortwave", ("BiogeochemData/MEDUSA_input_data.mat", "BiogeochemData/GENIEX_input_data.mat"), "qsr", "W m-2"),
 ]
 
 
-def convert_khatiwala(package_dir, outdir, dt=28800.0, periodic=True):
+def convert_khatiwala(package_dir, outdir, dt=28800.0, periodic=True, year_days=360.0):
     root = str(package_dir)
     path = lambda *p: os.path.join(root, *p)
     config = read_config(path("config_data.mat"))
@@ -75,7 +77,8 @@ def convert_khatiwala(package_dir, outdir, dt=28800.0, periodic=True):
     for name, f, var, units in FORCING_3D:
         v = np.where(wet3, load_mat(path(f), var), np.nan)
         forcing[name] = (("time", "z", "lat", "lon"), v, {"units": units, "source": f"{f}:{var}"})
-    for name, f, var, units in FORCING_2D:
+    for name, files, var, units in FORCING_2D:
+        f = next((f for f in files if os.path.exists(path(f))), files[0])  # none present: load_mat reports the first
         v = np.where(wetcol, load_mat(path(f), var), np.nan)
         forcing[name] = (("time", "lat", "lon"), v, {"units": units, "source": f"{f}:{var}"})
 
@@ -97,4 +100,4 @@ def convert_khatiwala(package_dir, outdir, dt=28800.0, periodic=True):
                      {"units": "m s-1", "source": f"GCM/FreshWaterForcing_gcm.mat: {src}, shifted to zero global mean"})
 
     source = f"Khatiwala-format TMM package {os.path.basename(os.path.normpath(root))}"
-    write_prepared(outdir, grid, Ae, Ai, dt, source, xr.Dataset(forcing, attrs={"source": source}))
+    write_prepared(outdir, grid, Ae, Ai, dt, source, xr.Dataset(forcing, attrs={"source": source}), year_days)

@@ -21,13 +21,13 @@ def _run(a):
 def _convert_ocim(a):
     from .convert_ocim import convert_ocim
 
-    convert_ocim(a.outdir, a.variant, a.dt)
+    convert_ocim(a.outdir, a.variant, a.dt, a.year_days)
 
 
 def _convert_khatiwala(a):
     from .convert_khatiwala import convert_khatiwala
 
-    convert_khatiwala(a.package, a.outdir, a.dt, periodic=not a.annual_mean)
+    convert_khatiwala(a.package, a.outdir, a.dt, periodic=not a.annual_mean, year_days=a.year_days)
 
 
 def _forcing_ocim(a):
@@ -49,15 +49,16 @@ def main(argv=None):
     s = sub.add_parser("run", help="run one segment")
     s.add_argument("config", type=Path, help="run configuration (YAML)")
     s.add_argument("output", type=Path, help="NetCDF file for the means")
-    s.add_argument("--years", type=int, default=0)
+    s.add_argument("--years", type=int, default=0, help="model years, of the year length set when the circulation was prepared")
     s.add_argument("--days", type=int, default=0, help="in addition to --years")
     s.add_argument("--restart", type=Path, help="continue from this restart file")
     s.add_argument("--save-restart", type=Path, help="write the final state here")
-    s.add_argument("--interval-days", type=int, default=30, help="averaging interval of the means")
+    s.add_argument("--interval-days", type=float, default=30, help="averaging interval of the means")
     s.set_defaults(func=_run)
     s = sub.add_parser("convert-ocim", help="prepare an OCIM2 circulation (pyocim)")
     s.add_argument("outdir", type=Path)
     s.add_argument("--variant", default="CTL_He")
+    s.add_argument("--year-days", type=float, default=360.0, help="model year in days, 360, 365 or 365.25: what a run's --years means and the length of the monthly cycle")
     s.add_argument("--dt", type=float, default=28800.0, help="transport time step (s)")
     s.set_defaults(func=_convert_ocim)
     s = sub.add_parser("convert-khatiwala", help="prepare a circulation from a Khatiwala TMM package")
@@ -65,6 +66,7 @@ def main(argv=None):
     s.add_argument("outdir", type=Path)
     s.add_argument("--dt", type=float, default=28800.0, help="transport time step (s)")
     s.add_argument("--annual-mean", action="store_true", help="one annual-mean matrix pair instead of 12 monthly")
+    s.add_argument("--year-days", type=float, default=360.0, help="model year in days, 360, 365 or 365.25: what a run's --years means and the length of the monthly cycle")
     s.set_defaults(func=_convert_khatiwala)
     s = sub.add_parser("forcing-ocim", help="add ERA5 and MERRA-2 forcing to a prepared OCIM circulation")
     s.add_argument("prepared", type=Path)

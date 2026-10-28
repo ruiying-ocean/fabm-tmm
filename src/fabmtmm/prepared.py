@@ -9,7 +9,8 @@ import xarray as xr
 
 from .petscio import read_mat, write_int_list, write_mat, write_raw_doubles
 
-SECONDS_PER_YEAR = 360 * 86400
+# CF calendar of each supported model-year length (days): julian is the CF calendar whose years average 365.25 days
+YEAR_CALENDARS = {360.0: "360_day", 365.0: "365_day", 365.25: "julian"}
 
 
 @dataclass
@@ -88,15 +89,18 @@ class PreparedCirculation:
     dt: float
     n_matrices: int
     source: str
+    year_days: float = 360.0  # the model year; grid.nc files without year_length_days are 360-day
 
 
 def _names(base, n):
     return [base] if n == 1 else [f"{base}_{m:02d}" for m in range(n)]
 
 
-def write_prepared(directory, grid, Ae, Ai, dt, source, forcing):
+def write_prepared(directory, grid, Ae, Ai, dt, source, forcing, year_days=360.0):
     if len(Ae) != len(Ai) or len(Ae) not in (1, 12):
         raise ValueError("need 1 (steady) or 12 (monthly) matrices each for Ae and Ai")
+    if year_days not in YEAR_CALENDARS:
+        raise ValueError(f"year length {year_days} days is not one of {sorted(YEAR_CALENDARS)}")
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     n = len(Ae)
@@ -108,7 +112,8 @@ def write_prepared(directory, grid, Ae, Ai, dt, source, forcing):
             "volume": (("point",), grid.volume),
         },
         coords={"lon": grid.lon, "lat": grid.lat, "z_interface": grid.z_interface},
-        attrs={"transport_timestep": float(dt), "source": source, "n_matrices": n, "calendar": "360_day"},
+        attrs={"transport_timestep": float(dt), "source": source, "n_matrices": n,
+               "year_length_days": float(year_days), "calendar": YEAR_CALENDARS[year_days]},
     ).to_netcdf(directory / "grid.nc")
     for base, mats in (("Ae", Ae), ("Ai", Ai)):
         for name, A in zip(_names(base, n), mats):
@@ -130,7 +135,8 @@ def read_prepared(directory):
             ds.area.values, ds.dz.values, ds.volume.values,
         )
         return PreparedCirculation(
-            directory, grid, float(ds.attrs["transport_timestep"]), int(ds.attrs["n_matrices"]), str(ds.attrs["source"])
+            directory, grid, float(ds.attrs["transport_timestep"]), int(ds.attrs["n_matrices"]), str(ds.attrs["source"]),
+            float(ds.attrs.get("year_length_days", 360.0)),
         )
 
 

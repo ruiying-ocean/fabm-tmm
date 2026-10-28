@@ -8,7 +8,7 @@ NMONTH = 12
 
 
 def monthly_weights(t_years):
-    """(i0, i1, w1) for records at t_m = (30 m + 15)/360 years, periodic: value = (1-w1) rec[i0] + w1 rec[i1]."""
+    """(i0, i1, w1) for records at t_m = (m + 1/2)/12 years (mid-month of 12 equal months), periodic: value = (1-w1) rec[i0] + w1 rec[i1]."""
     x = (t_years % 1.0) * NMONTH - 0.5  # in record units; record m sits at x = m
     x = round(x) if abs(x - round(x)) < 1e-9 else x  # snap rounding noise at record times
     i0 = int(np.floor(x))

@@ -5,7 +5,8 @@ from pathlib import Path
 import netCDF4
 import numpy as np
 
-DAYS_PER_YEAR = 360
+from .prepared import YEAR_CALENDARS
+
 TIME_UNITS = "days since 0001-01-01 00:00:00"
 
 
@@ -43,7 +44,7 @@ class MeanWriter:
     substep: the run passes the tracers in the first substep only, weighted by the transport step.
     """
 
-    def __init__(self, path, grid, columns, biology, interval_days, diagnostics):
+    def __init__(self, path, grid, columns, biology, interval_days, diagnostics, year_days=360.0):
         m = biology.model
         # a diagnostic without a value is not saved by FABM (disabled), so it is not available
         diags = {v.output_name: v for v in list(m.interior_diagnostic_variables) + list(m.horizontal_diagnostic_variables)
@@ -53,6 +54,7 @@ class MeanWriter:
             raise ValueError(f"unknown diagnostics {unknown}; available: {sorted(diags)}")
         self.path, self.grid, self.columns, self.biology = Path(path), grid, columns, biology
         self.interval = interval_days * 86400.0
+        self.year_days = year_days
         self._diags = [diags[d] for d in diagnostics]
         self._interior = set(biology.interior_names) | {v.output_name for v in self._diags if np.ndim(v.value) == 2}
         self._started = False  # the first write of an instance truncates: a resubmitted segment must not append to a partial file
@@ -84,7 +86,7 @@ class MeanWriter:
         if self._sums is None or self._weight < self.interval * (1 - 1e-9):
             return False
         means = _gather(self.columns, {k: v / self._weight for k, v in self._sums.items()})
-        end = t_years * DAYS_PER_YEAR
+        end = t_years * self.year_days
         if means is not None:
             self._write(means, end - self._weight / 86400.0, end)
         self._sums, self._weight = None, 0.0
@@ -105,7 +107,7 @@ class MeanWriter:
                 ds.createDimension("time", None); ds.createDimension("bnds", 2)
                 _create_coords(ds, grid)
                 t = ds.createVariable("time", "f8", ("time",))
-                t.units, t.calendar, t.bounds = TIME_UNITS, "360_day", "time_bnds"
+                t.units, t.calendar, t.bounds = TIME_UNITS, YEAR_CALENDARS[self.year_days], "time_bnds"
                 ds.createVariable("time_bnds", "f8", ("time", "bnds"))
             self._started = True
             n = len(ds["time"])

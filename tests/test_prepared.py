@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import scipy.sparse
 import xarray as xr
 from helpers import conservative_operator, toy_grid
@@ -56,3 +57,20 @@ def test_check_detects_broken_matrix(tmp_path):
     bad = (I + scipy.sparse.coo_array(([0.5], ([0], [1])), shape=I.shape)).tocsr()
     write_prepared(tmp_path, g, [bad], [I], 28800.0, "toy", None)
     assert check_prepared(tmp_path)["Ae_mass"] > 1e-3
+
+
+def test_year_length(tmp_path):
+    g = toy_grid(); I = scipy.sparse.eye(g.npoint, format="csr")
+    write_prepared(tmp_path / "a", g, [I], [I], 21600.0, "toy", None, year_days=365.25)
+    assert read_prepared(tmp_path / "a").year_days == 365.25
+    with xr.open_dataset(tmp_path / "a/grid.nc") as ds:
+        assert ds.attrs["calendar"] == "julian"
+    write_prepared(tmp_path / "b", g, [I], [I], 21600.0, "toy", None)
+    with xr.open_dataset(tmp_path / "b/grid.nc") as ds:
+        old = ds.load()
+    assert old.attrs["calendar"] == "360_day"
+    del old.attrs["year_length_days"]  # as written before year lengths were recorded
+    old.to_netcdf(tmp_path / "b/grid.nc")
+    assert read_prepared(tmp_path / "b").year_days == 360.0
+    with pytest.raises(ValueError, match="year length"):
+        write_prepared(tmp_path / "c", g, [I], [I], 21600.0, "toy", None, year_days=364.0)

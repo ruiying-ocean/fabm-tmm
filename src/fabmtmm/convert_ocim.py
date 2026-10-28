@@ -43,7 +43,7 @@ def ocim_step_matrices(TR, column_of_point, volume, dt_seconds):
     return Ae, Ai
 
 
-def convert_ocim(outdir, variant="CTL_He", dt=28800.0):
+def convert_ocim(outdir, variant="CTL_He", dt=28800.0, year_days=360.0):
     import pyocim
 
     o = pyocim.load_ocim2(variant)
@@ -70,4 +70,4 @@ def convert_ocim(outdir, variant="CTL_He", dt=28800.0):
         name: (("z", "lat", "lon"), grid.from_points(np.asarray(o.fields[name].values)[k, j, i][perm]), attrs)
         for name in ("temperature", "salinity")
     })
-    write_prepared(outdir, grid, [Ae], [Ai], dt, attrs["source"], forcing)
+    write_prepared(outdir, grid, [Ae], [Ai], dt, attrs["source"], forcing, year_days)

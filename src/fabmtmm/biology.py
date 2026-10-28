@@ -5,13 +5,12 @@ import pyfabm
 from fabmtmm import LIBNAME
 from fabmtmm.inputs import InputField
 
-SECONDS_PER_YEAR = 360 * 86400
-
 
 class Biology:
-    def __init__(self, yaml_path, columns, inputs, dt_bio, libname=LIBNAME, diagnostics=None):
+    def __init__(self, yaml_path, columns, inputs, dt_bio, libname=LIBNAME, diagnostics=None, year_days=360.0):
         self.columns = columns
         self.dt_bio = float(dt_bio)
+        self.year_seconds = year_days * 86400.0  # the length of the years in t_years
         nz, ncol = columns.nz, columns.ncol
         m = self.model = pyfabm.Model(str(yaml_path), shape=(nz, ncol), libname=libname)
         # FABM keeps references to everything linked: keep them alive and never rebind them
@@ -84,10 +83,10 @@ class Biology:
         m = self.model
         states = (m.interior_state, m.surface_state, m.bottom_state)
         for k in range(nsub):
-            t = t_years + k * self.dt_bio / SECONDS_PER_YEAR
+            t = t_years + k * self.dt_bio / self.year_seconds
             self._update_inputs(t)
             m.check_state(True)
-            m.get_sources(t * SECONDS_PER_YEAR, out=self._sources)
+            m.get_sources(t * self.year_seconds, out=self._sources)
             # checked every substep, the thorough choice: one extra FABM call, and a first-step check would miss state-dependent velocities
             m.get_vertical_movement(self._vm)
             if np.any(self._vm[:, self._wet] != 0):
