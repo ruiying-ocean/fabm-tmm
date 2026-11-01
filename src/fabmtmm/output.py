@@ -123,10 +123,17 @@ class MeanWriter:
 
 
 def write_restart(path, t_years, c, biology, prepared):
-    """float64 restart: every interior tracer on (z, lat, lon), every bottom/surface variable on (lat, lon), NaN on dry."""
+    """float64 restart: every interior tracer on (z, lat, lon), every bottom/surface variable on (lat, lon), NaN on dry.
+
+    shortcut: diagnostics FABM carries between evaluations (MOPS carbon/surf_ph, the first guess of its one-iteration pH
+    solve) are not saved, so a restart starts them over (MOPS: 1e-6 relative in DIC a year later); save part_of_state
+    diagnostics, as pygetm does, if a model's memory matters more."""
     cols, grid = biology.columns, prepared.grid
     local = {n: np.asarray(v, dtype=float) for n, v in zip(biology.interior_names, c)}
+    hmeta = {n: (v.units, v.long_name) for n, v, _ in _bottom_surface(biology)}
     flat = {n: np.array(v, dtype=float) for n, _, v in _bottom_surface(biology)}
+    for n, (v, units, long_name) in biology.redistribution_state().items():
+        flat[n], hmeta[n] = np.array(v, dtype=float), (units, long_name)
     interior = _gather(cols, local)
     horizontal = _gather(cols, flat)
     if interior is None:
@@ -138,10 +145,9 @@ def write_restart(path, t_years, c, biology, prepared):
         for name, vals in interior.items():
             v = ds.createVariable(name, "f8", ("z", "lat", "lon"), fill_value=np.nan)
             v[:] = grid.from_points(vals); v.units, v.long_name = meta[name].units, meta[name].long_name
-        meta = {n: v for n, v, _ in _bottom_surface(biology)}
         for name, vals in horizontal.items():
             v = ds.createVariable(name, "f8", ("lat", "lon"), fill_value=np.nan)
-            v[:] = grid.from_columns(vals); v.units, v.long_name = meta[name].units, meta[name].long_name
+            v[:] = grid.from_columns(vals); v.units, v.long_name = hmeta[name]
 
 
 def read_restart(path, prepared):

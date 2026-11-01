@@ -1,0 +1,23 @@
+# MOPS detritus with burial and the runoff that returns it (testcases/fabm_with_runoff.yaml), nothing else acting on
+# the nutrients. detlambda is small so 30-day biology steps keep sinking within one cell.
+instances:
+  det:
+    model: mops/detritus
+    parameters:
+      detlambda: 0.001
+    initialization:
+      c: 1.0
+  pho:
+    model: bb/passive
+  din:
+    model: bb/passive
+  dic:
+    model: bb/passive
+  runoff:
+    model: mops/runoff
+    parameters:
+      whole_column: true
+    coupling:
+      din: din/c
+      pho: pho/c
+      dic: dic/c

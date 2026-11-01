@@ -30,6 +30,7 @@ class RunConfig:
     virtual_flux: str | None = None  # "path:variable" of precipitation minus evaporation (m s-1)
     initial_state: str | None = None  # NetCDF with <instance>_<var> on the grid; other tracers keep FABM's values
     output_diagnostics: list = field(default_factory=list)
+    redistribute: dict = field(default_factory=dict)  # horizontal diagnostic -> horizontal dependency, yearly (fabmos)
     transport: str = "cpp"  # the only transport; configs may name it (the tmm4py backend was removed after 1160b1f)
 
     @classmethod
@@ -88,7 +89,7 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     inputs = {name: _input(spec, config.circulation, grid, columns) for name, spec in config.inputs.items()}
     nsub = config.biology_substeps
     biology = Biology(config.fabm_yaml, columns, inputs, prepared.dt / nsub, diagnostics=config.output_diagnostics,
-                      year_days=prepared.year_days)
+                      year_days=prepared.year_days, redistribute=config.redistribute)
     vflux = None
     if config.virtual_flux:
         path, variable = parse_input_spec(config.virtual_flux, config.circulation)
@@ -106,10 +107,13 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     m = biology.model
     if restart is not None:
         hvars = list(m.bottom_state_variables) + list(m.surface_state_variables)
-        missing = [n for n in biology.interior_names if n not in interior] + [v.output_name for v in hvars
-                                                                               if v.output_name not in horizontal]
+        redist = biology.redistribution_state()
+        missing = ([n for n in biology.interior_names if n not in interior]
+                   + [n for n in [v.output_name for v in hvars] + list(redist) if n not in horizontal])
         if missing:
             raise ValueError(f"restart {restart} lacks state variables {missing}")
+        for name, (arr, _, _) in redist.items():
+            arr[...] = horizontal[name][cols]
         c0 = [interior[n][points] for n in biology.interior_names]
         for arr, variables in ((m.bottom_state, m.bottom_state_variables), (m.surface_state, m.surface_state_variables)):
             for i, v in enumerate(variables):

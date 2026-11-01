@@ -2,6 +2,7 @@
 *.petsc
 *.bin
 prepared/
+/data/
 runs/
 src/fabmtmm/libfabm_*
 src/fabmtmm/libtmm_cpp.*

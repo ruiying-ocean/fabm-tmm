@@ -87,6 +87,22 @@ def test_restart_chain_equals_continuous_run(mpiexec, tmp_path):
     assert max_rel_diff(chain, cont) < 1e-12
 
 
+def test_redistribution_survives_a_restart_mid_year(mpiexec, tmp_path):
+    passive_setup(tmp_path)
+    shutil.copy(DATA / "mops_burial.yaml", tmp_path / "passive.yaml")
+    cfg = tmp_path / "run_passive.yaml"
+    d = yaml.safe_load(open(cfg)); del d["initial_state"]; d["redistribute"] = {"det/burial": "runoff/source"}
+    yaml.safe_dump(d, open(cfg, "w"))
+    # the year ends inside the second segment: the restart carries the partial year's burial
+    cli(mpiexec, 1, "run", cfg, tmp_path / "a.nc", "--days", 200, "--save-restart", tmp_path / "r1.nc")
+    cli(mpiexec, 2, "run", cfg, tmp_path / "b.nc", "--days", 200, "--restart", tmp_path / "r1.nc", "--save-restart", tmp_path / "r2.nc")
+    cli(mpiexec, 1, "run", cfg, tmp_path / "c.nc", "--days", 400, "--save-restart", tmp_path / "rc.nc")
+    _, chain = restart_fields(tmp_path / "r2.nc")
+    _, cont = restart_fields(tmp_path / "rc.nc")
+    assert np.nanmin(cont["det_burial_redistributed"]) > 0 and np.nanmax(restart_fields(tmp_path / "r1.nc")[1]["det_burial_year_sum"]) > 0
+    assert max_rel_diff(chain, cont) < 1e-12
+
+
 def test_restart_from_other_step_refused(mpiexec, tmp_path):
     passive_setup(tmp_path / "a")
     cli(mpiexec, 1, "run", tmp_path / "a/run_passive.yaml", tmp_path / "a/out.nc", "--days", 1, "--save-restart", tmp_path / "r.nc")
@@ -110,9 +126,11 @@ def test_years_follow_the_circulation_year(mpiexec, tmp_path):
 def test_biology_error_stops_run(mpiexec, tmp_path):
     # an error in the biology must stop the run on every rank
     passive_setup(tmp_path)
-    shutil.copy(DATA / "sinking.yaml", tmp_path / "passive.yaml")
+    fast = yaml.safe_load(open(DATA / "sinking.yaml"))
+    fast["instances"]["tracer"]["parameters"]["vertical_velocity"] = -1000.0  # m d-1: 333 m per 8 h step
+    yaml.safe_dump(fast, open(tmp_path / "passive.yaml", "w"))
     r = cli(mpiexec, 3, "run", tmp_path / "run_passive.yaml", tmp_path / "out.nc", "--days", 1, ok=False)
-    assert r.returncode != 0 and "vertical movement" in r.stderr
+    assert r.returncode != 0 and "biology_substeps" in r.stderr
 
 
 def test_cli_check_reports_mass(mpiexec, tmp_path):

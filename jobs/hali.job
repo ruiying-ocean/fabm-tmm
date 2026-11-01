@@ -21,7 +21,8 @@
 #   SPINUP_YEARS      200  years with means over SPINUP_MEAN_DAYS
 #   SEGMENT_YEARS     20   length of one spin-up segment
 #   SPINUP_MEAN_DAYS  7200 averaging interval during the spin-up (twenty 360-day years)
-#   FINAL_YEARS       5    further years with monthly (30-day) means
+#   FINAL_YEARS       5    further years with monthly means
+#   FINAL_MEAN_DAYS   30   their averaging interval (30.4375 for GENIE's 365.25-day year of 3.8-day steps)
 #   MPIRUN_FLAGS      extra options for mpiexec, if the environment's MPI needs any
 #   FABMTMM_PLANKTOM  fabm-planktom checkout built into the FABM library; its commit is logged (none if unset)
 [ -r /etc/profile ] && . /etc/profile
@@ -30,6 +31,7 @@ SPINUP_YEARS=${SPINUP_YEARS:-200}
 SEGMENT_YEARS=${SEGMENT_YEARS:-20}
 SPINUP_MEAN_DAYS=${SPINUP_MEAN_DAYS:-7200}
 FINAL_YEARS=${FINAL_YEARS:-5}
+FINAL_MEAN_DAYS=${FINAL_MEAN_DAYS:-30}
 NTASKS=${SLURM_NTASKS:-8}
 : "${CONFIG:?set CONFIG to the run configuration}" "${RUNDIR:?set RUNDIR}"
 
@@ -80,6 +82,6 @@ while [ "$year" -lt "$SPINUP_YEARS" ]; do
   year=$last
 done
 if [ "$FINAL_YEARS" -gt 0 ]; then
-  segment $((SPINUP_YEARS + 1)) $((SPINUP_YEARS + FINAL_YEARS)) 30
+  segment $((SPINUP_YEARS + 1)) $((SPINUP_YEARS + FINAL_YEARS)) "$FINAL_MEAN_DAYS"
 fi
 echo "finished $(date)"

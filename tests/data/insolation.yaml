@@ -1,0 +1,3 @@
+instances:
+  insolation:
+    model: mops/insolation

@@ -10,10 +10,57 @@ from fabmtmm.inputs import InputField
 DATA = Path(__file__).parent / "data"
 
 
-def test_vertical_movement_refused():
-    b = Biology(DATA / "sinking.yaml", serial_columns(toy_grid()), {}, 3600.0)
-    with pytest.raises(RuntimeError, match="vertical movement"):
+def test_sinking_moves_tracer_down_and_conserves_columns():
+    g = toy_grid(); cols = serial_columns(g)
+    d = Biology(DATA / "sinking.yaml", cols, {}, 86400.0).step([np.ones(g.npoint)], 0.0, 1)[0]  # 1 m d-1 for a day
+    n = np.repeat(g.column_length, g.column_length)
+    # upwind with c = 1: 1 m of tracer leaves every cell above the bottom and enters every cell below the surface
+    assert np.allclose(d, ((g.point_k > 0).astype(float) - (g.point_k < n - 1)) / g.dz, rtol=1e-12, atol=0)
+    assert np.allclose(cols.column_sums((d * g.dz)[None]), 0.0, atol=1e-12)
+
+
+def test_sinking_beyond_one_cell_per_step_refused():
+    b = Biology(DATA / "sinking.yaml", serial_columns(toy_grid()), {}, 20 * 86400.0)  # 20 m through a 10 m top cell
+    with pytest.raises(RuntimeError, match="biology_substeps"):
         b.step([np.ones(toy_grid().npoint)], 0.0, 1)
+
+
+def test_field_inputs_hold_values_before_the_first_step():
+    # the run evaluates FABM for its totals before stepping; MOPS keeps the surface pH of each evaluation as the next
+    # one's first guess, so one evaluation on placeholder zeros (salinity 0) poisons the run with NaN
+    g = toy_grid(); cols = serial_columns(g)
+    b = Biology(DATA / "npzd.yaml", cols, {"downwelling_photosynthetic_radiative_flux": InputField(np.full(g.npoint, 7.0)),
+                                           "surface_downwelling_photosynthetic_radiative_flux": 200.0}, 3600.0)
+    assert (cols.from_fabm(b.model.dependencies.find("downwelling_photosynthetic_radiative_flux").value) == 7.0).all()
+
+
+def test_day_of_year_follows_the_circulation_year():
+    b = Biology(DATA / "insolation.yaml", serial_columns(toy_grid()), {}, 3600.0, year_days=365.25)
+    b.advance(2.25, 1)
+    assert b.model.dependencies.find("number_of_days_since_start_of_the_year").value == 0.25 * 365.25
+
+
+def test_burial_returns_evenly_the_year_after():
+    g = toy_grid(); cols = serial_columns(g)
+    dt = 30 * 86400.0
+    b = Biology(DATA / "mops_burial.yaml", cols, {}, dt, redistribute={"det/burial": "runoff/source"})
+    burial = b.model.horizontal_diagnostic_variables.find("det/burial")
+    state = b.redistribution_state()
+    target, year_sum = state["det_burial_redistributed"][0], state["det_burial_year_sum"][0]
+    column = lambda name: cols.column_sums((b.get_interior()[b.interior_names.index(name)] * g.dz)[None])[0]
+    buried = 0.0
+    for i in range(12):
+        det0 = column("det_c")
+        b.advance(i / 12, 1)
+        # sinking conserves the column, so det falls by the burial, in mmol P m-2 d-1
+        assert np.allclose(column("det_c") - det0, -burial.value * dt / 86400, rtol=1e-10)
+        buried += (burial.value * cols.area).sum() * dt
+        assert i == 11 or not target.any()
+    assert np.allclose(target, buried / (cols.area.sum() * 360 * 86400), rtol=1e-12) and target[0] > 0
+    assert not year_sum.any()
+    pho0 = column("pho_c")
+    b.advance(1.0, 1)  # the next year: every column gains the mean burial
+    assert np.allclose(column("pho_c") - pho0, target * dt / 86400, rtol=1e-10)
 
 
 def test_missing_dependency_listed():
