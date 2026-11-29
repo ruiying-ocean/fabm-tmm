@@ -2,6 +2,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 from helpers import serial_columns, toy_grid
 
 from fabmtmm.biology import Biology
@@ -63,6 +64,66 @@ def test_burial_returns_evenly_the_year_after():
     assert np.allclose(column("pho_c") - pho0, target * dt / 86400, rtol=1e-10)
 
 
+def mops_with_burial(burial, dt=86400.0):
+    g = toy_grid(); cols = serial_columns(g)
+    b = Biology(DATA / "mops_burial.yaml", cols, {"runoff/source": 0.0}, dt, burial=burial)
+    b.set_interior([np.random.default_rng(1).uniform(1.0, 2.0, g.npoint) for _ in b.interior_names])
+    return g, cols, b, {n: i for i, n in enumerate(b.interior_names)}
+
+
+def test_burial_takes_the_same_fraction_from_every_column_bottom():
+    # as NEMO PlankTOM bgcsed: the global input over the global pool scales the pool everywhere
+    g, cols, b, i = mops_with_burial({"p": {"inputs": {"det/burial": 1 / 86400}, "pools": {"pho/c": 1.0}}})
+    pho = b.get_interior()[i["pho_c"]]
+    b.advance(0.0, 1)
+    added = (b.model.horizontal_diagnostic_variables.find("det/burial").value * cols.area).sum()  # mmol in a 86400 s step
+    bottom = np.zeros(g.npoint, dtype=bool); bottom[np.cumsum(g.column_length) - 1] = True
+    content = (pho * g.dz * np.repeat(g.area, g.column_length))[bottom].sum()
+    assert 0 < added < content
+    expected = np.where(bottom, pho * (1 - added / content), pho)
+    assert np.allclose(b.get_interior()[i["pho_c"]], expected, rtol=1e-12, atol=0)
+    assert np.allclose(b.burial_totals["p"], [added, 0.0], rtol=1e-12)
+
+
+def test_burial_beyond_the_pool_empties_it_and_records_what_it_lacked():
+    g, cols, b, i = mops_with_burial({"p": {"inputs": {"det/burial": 1.0}, "pools": {"pho/c": 1.0}}})  # 86400 x too much
+    pho = b.get_interior()[i["pho_c"]]
+    b.advance(0.0, 1)
+    added = (b.model.horizontal_diagnostic_variables.find("det/burial").value * cols.area).sum() * 86400
+    last = np.cumsum(g.column_length) - 1
+    content = (pho * g.dz)[last] @ g.area
+    assert added > content
+    assert (b.get_interior()[i["pho_c"]][last] == 0.0).all()
+    assert np.allclose(b.burial_totals["p"], [content, added - content], rtol=1e-12)
+
+
+def test_burial_subtracts_what_an_earlier_group_buried():
+    g, cols, b, i = mops_with_burial({
+        "p": {"inputs": {"det/burial": 1 / 86400}, "pools": {"pho/c": 1.0}},
+        "n": {"inputs": {"det/burial": 5 / 86400}, "minus": {"pho/c": 2.0}, "pools": {"din/c": 1.0}},   # 5 - 2 x 1 = 3
+        "c": {"inputs": {"det/burial": 1 / 86400}, "minus": {"pho/c": 2.0}, "pools": {"dic/c": 1.0}}})  # 1 - 2 x 1 < 0
+    before = b.get_interior()
+    b.advance(0.0, 1)
+    after = b.get_interior()
+    added = (b.model.horizontal_diagnostic_variables.find("det/burial").value * cols.area).sum()
+    lost = lambda n: ((before[i[n]] - after[i[n]]) * g.volume).sum()
+    assert np.allclose([lost("pho_c"), lost("din_c")], [added, 3 * added], rtol=1e-9)
+    assert np.array_equal(after[i["dic_c"]], before[i["dic_c"]])
+
+
+@pytest.mark.parametrize("burial, match", [
+    ({"p": {"inputs": {"det/nonsense": 1.0}, "pools": {"pho/c": 1.0}}}, "det/nonsense"),
+    ({"p": {"inputs": {"det/burial": 1.0}, "pools": {"pho/nonsense": 1.0}}}, "pho/nonsense"),
+    ({"p": {"inputs": {"det/burial": 1.0}, "minus": {"din/c": 1.0}, "pools": {"pho/c": 1.0}}}, "din/c"),  # not buried before
+    ({"p": {"inputs": {"det/burial": 1.0}, "pool": {"pho/c": 1.0}}}, "pool"),
+    ({"p": {"inputs": {"det/burial": 1.0}, "pools": {"pho/c": 1.0}},
+      "q": {"inputs": {"det/burial": 1.0}, "pools": {"pho/c": 1.0}}}, "more than one group"),
+])
+def test_burial_refuses_names_it_cannot_use(burial, match):
+    with pytest.raises((KeyError, ValueError), match=match):
+        Biology(DATA / "mops_burial.yaml", serial_columns(toy_grid()), {"runoff/source": 0.0}, 86400.0, burial=burial)
+
+
 def test_missing_dependency_listed():
     with pytest.raises(RuntimeError, match="surface_downwelling_photosynthetic_radiative_flux"):
         Biology(DATA / "npzd.yaml", serial_columns(toy_grid()), {"downwelling_photosynthetic_radiative_flux": 50.0}, 3600.0)
@@ -116,6 +177,71 @@ def test_planktom_closed_column_of_one_layer(planktom_dir, diagnostics):
     assert len(checked) == 2, names
     for n in checked:
         assert abs(after[n] - before[n]) < 1e-12 * abs(before[n]), (n, after[n] / before[n] - 1)
+
+
+NC, DUST = 16 / 122, 1e-10
+PLANKTOM_INPUTS = {"temperature": 15.0, "practical_salinity": 35.0, "wind_speed": 5.0, "ice_area_fraction": 0.0,
+                   "surface_downwelling_shortwave_flux": 200.0, "surface_air_pressure": 101325.0, "dust/dust_deposition_flux": DUST}
+# the burial block of fabm-planktom's README, rivers on
+PLANKTOM_BURIAL = {
+    "silicon": {"inputs": {"dust/si_dust_flux": 1, "river/sil_river_flux": 1}, "pools": {"sediment/sed_dsi": 1}},
+    "organic": {"inputs": {"dust/p_dust_flux": 122, "river/po4_river_flux": 122, "river/poc_river_flux": 1},
+                "pools": {"sediment/sed_poc": 1, "sediment/sed_goc": 1, "sediment/sed_hoc": 1}},
+    "nitrogen": {"inputs": {"river/din_river_flux": 1, "river/poc_river_flux": NC},
+                 "minus": {"sediment/sed_poc": NC, "sediment/sed_hoc": NC}, "pools": {"sediment/sed_gon": 1}},
+    "doc": {"inputs": {"river/doc_river_flux": 1}, "pools": {"doc/c": 1000}},
+    "caco3": {"inputs": {"river/dic_river_flux": 0.5}, "pools": {"sediment/sed_cal": 1, "sediment/sed_ara": 1}},
+    "dic": {"inputs": {"river/dic_river_flux": 0.5, "river/po4_river_flux": -122, "dust/p_dust_flux": -122}, "pools": {"dic/c": 1000}},
+}
+
+
+def planktom_with_rivers(planktom_dir, tmp_path, burial):
+    d = yaml.safe_load(open(planktom_dir / "testcases/fabm_tmm_uvic.yaml"))
+    del d["instances"]["river"]["use"]
+    path = tmp_path / "fabm.yaml"
+    yaml.safe_dump(d, open(path, "w"), sort_keys=False)
+    rivers = {"dic": 2e-6, "doc": 1e-7, "poc": 4e-7, "din": 6e-8, "po4": 3e-9, "sil": 2e-7, "fer": 0.0}  # mol m-2 s-1
+    inputs = {**PLANKTOM_INPUTS, **{f"river/river_{k}_flux": v for k, v in rivers.items()}}
+    b = Biology(path, serial_columns(toy_grid()), inputs, 8 * 3600.0, burial=burial)
+    b.model.bottom_state[...] = 1.0
+    return b
+
+
+def test_planktom_burial_removes_exactly_the_river_and_dust_inputs(planktom_dir, tmp_path):
+    with_burial = planktom_with_rivers(planktom_dir, tmp_path, PLANKTOM_BURIAL)
+    without = planktom_with_rivers(planktom_dir, tmp_path, None)
+    for b in (with_burial, without):
+        b.advance(0.0, 1)  # burial follows the sources, so one step differs by the burial alone
+    total = lambda b: {n: t for n, _, t, _ in b.conserved_totals()}
+    diff = {n: total(without)[n] - t for n, t in total(with_burial).items()}
+    poc = 0.55 * 4e-7  # rn_rivpoc
+    dust_si, dust_p = DUST * 1e3 * 0.308 * 0.075 / 28.01, DUST * 1e3 * 0.035 * 0.021 * 0.1 / 31.0
+    want = {"silic": 2e-7 + dust_si, "phosph": 3e-9 + dust_p + (poc + 1e-7) / 122, "nitrogen": 6e-8 + (poc + 1e-7) * NC,
+            "carbon": 2e-6 + 1e-7 + poc}  # mol m-2 s-1
+    area = with_burial.columns.area.sum()
+    for key, flux in want.items():
+        name, = [n for n in diff if key in n]
+        assert np.isclose(diff[name], flux * 8 * 3600 * area * 1e3, rtol=1e-6), (name, diff[name], flux * 8 * 3600 * area * 1e3)  # mmol
+    cal = with_burial.burial_totals["caco3"][0]
+    assert np.isclose(2 * cal, 2e-6 * 8 * 3600 * area, rtol=1e-12)  # two alkalinity per CaCO3: the river's alkalinity
+    iron, = [n for n in diff if "iron" in n]
+    assert diff[iron] == 0.0
+
+
+def test_planktom_dust_silicon_and_phosphorus_do_not_accumulate(planktom_dir):
+    groups = {"silicon": {"inputs": {"dust/si_dust_flux": 1}, "pools": PLANKTOM_BURIAL["silicon"]["pools"]},
+              "organic": {"inputs": {"dust/p_dust_flux": 122}, "pools": PLANKTOM_BURIAL["organic"]["pools"]}}
+    b = Biology(planktom_dir / "testcases/fabm_tmm_uvic.yaml", serial_columns(toy_grid()), PLANKTOM_INPUTS, 8 * 3600.0, burial=groups)
+    b.model.bottom_state[...] = 1.0
+    before = {n: t for n, _, t, _ in b.conserved_totals()}
+    for k in range(30):
+        b.advance(k * 8 * 3600 / (360 * 86400), 1)
+    after = {n: t for n, _, t, _ in b.conserved_totals()}
+    checked = [n for n in before if "phosph" in n or "silic" in n]
+    assert len(checked) == 2
+    for n in checked:
+        assert abs(after[n] - before[n]) < 1e-12 * before[n], (n, after[n] / before[n] - 1)
+    assert [l for _, l in b.burial_totals.values()] == [0.0, 0.0] and all(t > 0 for t, _ in b.burial_totals.values())
 
 
 def test_sources_come_from_the_state_before_the_virtual_flux():

@@ -31,6 +31,7 @@ class RunConfig:
     initial_state: str | None = None  # NetCDF with <instance>_<var> on the grid; other tracers keep FABM's values
     output_diagnostics: list = field(default_factory=list)
     redistribute: dict = field(default_factory=dict)  # horizontal diagnostic -> horizontal dependency, yearly (fabmos)
+    burial: dict = field(default_factory=dict)  # group -> inputs, pools, minus: bury what rivers and dust add (Biology._bury)
     transport: str = "cpp"  # the only transport; configs may name it (the tmm4py backend was removed after 1160b1f)
 
     @classmethod
@@ -89,7 +90,7 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     inputs = {name: _input(spec, config.circulation, grid, columns) for name, spec in config.inputs.items()}
     nsub = config.biology_substeps
     biology = Biology(config.fabm_yaml, columns, inputs, prepared.dt / nsub, diagnostics=config.output_diagnostics,
-                      year_days=prepared.year_days, redistribute=config.redistribute)
+                      year_days=prepared.year_days, redistribute=config.redistribute, burial=config.burial)
     vflux = None
     if config.virtual_flux:
         path, variable = parse_input_spec(config.virtual_flux, config.circulation)
@@ -146,6 +147,9 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
         if writer.flush_if_due(tf):
             biology.set_interior(state.c)  # FABM holds repair's clipped, not yet rescaled values
             log_totals(biology)
+    for name, (buried, lacking) in biology.burial_totals.items():
+        if comm.rank == 0:
+            log.info(f"burial {name}: {buried:.6e} buried, {lacking:.6e} lacking since the start of this run")
     log.info(f"Time spent in main loop: {time.time() - start:.1f} s")
     if save_restart is not None:
         write_restart(save_restart, t0 + nsteps * dt, state.c, biology, prepared)

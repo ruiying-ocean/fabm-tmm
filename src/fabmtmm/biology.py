@@ -12,9 +12,11 @@ log = logging.getLogger(__name__)
 
 class Biology:
     def __init__(self, yaml_path, columns, inputs, dt_bio, libname=LIBNAME, diagnostics=None, year_days=360.0,
-                 redistribute=None):
+                 redistribute=None, burial=None):
         """redistribute: {horizontal diagnostic: horizontal dependency}, as fabmos request_redistribution without
-        weights: each year's global integral of the diagnostic is fed back, the next year, evenly per unit area."""
+        weights: each year's global integral of the diagnostic is fed back, the next year, evenly per unit area.
+        burial: {group: {inputs: {horizontal diagnostic: weight}, pools: {bottom state or interior tracer: weight},
+        minus: {pool of an earlier group: weight}}}, see _bury."""
         self.columns = columns
         self.dt_bio = float(dt_bio)
         self.year_seconds = year_days * 86400.0  # the length of the years in t_years
@@ -69,6 +71,9 @@ class Biology:
                 v.save = v.output_name in diagnostics or v.part_of_state
         for v, _, _ in self._redistribute:
             v.save = True
+        self._burial, inputs_used = self._read_burial(burial or {})
+        for v in inputs_used:
+            v.save = True
         if not m.start() or missing:
             raise RuntimeError(f"FABM model {yaml_path} cannot start; unlinked required dependencies: {missing}; "
                                f"FABM says: {pyfabm.getError()}")
@@ -81,6 +86,7 @@ class Biology:
         self._inv_h = np.divide(1.0, columns.h, out=np.zeros_like(columns.h), where=self._wet)
         self._both_wet = self._wet[:-1] & self._wet[1:]  # interfaces between two wet cells
         self._total_area = columns.global_column_sums(columns.area[None])[0]
+        self.burial_totals = {name: np.zeros(2) for name in self._burial}  # buried and lacking since the start
 
     def set_interior(self, c):
         if len(c) != len(self.interior_names):
@@ -124,6 +130,8 @@ class Biology:
                 vflux.apply(m.interior_state, t, self.dt_bio)
             for s, src in zip(states, self._sources):
                 s += self.dt_bio * src
+            if self._burial:
+                self._bury()
             if self._redistribute:
                 for v, _, total in self._redistribute:
                     total += self.dt_bio * v.value
@@ -143,6 +151,67 @@ class Biology:
         flux = np.where(down > 0, c[:, :-1], c[:, 1:]) * down
         src[:, :-1] -= flux * self._inv_h[:-1]
         src[:, 1:] += flux * self._inv_h[1:]
+
+    def _read_burial(self, groups):
+        """The burial groups with names resolved, and the diagnostics they read. Unknown names are refused: a group
+        that silently found no input or pool would let mass drift."""
+        m = self.model
+        diagnostics = {v.name: v for v in m.horizontal_diagnostic_variables}
+        bottom = {v.name: i for i, v in enumerate(m.bottom_state_variables)}
+        interior = {v.name: i for i, v in enumerate(m.interior_state_variables)}
+        out, used, seen = {}, [], set()
+        for name, g in groups.items():
+            unknown = set(g) - {"inputs", "pools", "minus"}
+            if unknown or not g.get("inputs") or not g.get("pools"):
+                raise ValueError(f"burial {name!r}: needs inputs and pools, unknown keys {sorted(unknown)}")
+            for key in g["inputs"]:
+                if key not in diagnostics:
+                    raise KeyError(f"burial {name!r}: {key!r} is not a horizontal diagnostic; there are {sorted(diagnostics)}")
+            for key in g["pools"]:
+                if key not in bottom and key not in interior:
+                    raise KeyError(f"burial {name!r}: {key!r} is not a state variable of the model")
+                if key in seen:
+                    raise ValueError(f"burial {name!r}: {key!r} is a pool of more than one group")
+            for key in g.get("minus") or {}:
+                if key not in seen:
+                    raise ValueError(f"burial {name!r}: {key!r} in minus is not a pool of an earlier group")
+            seen |= set(g["pools"])
+            used += [diagnostics[key] for key in g["inputs"]]
+            out[name] = ([(diagnostics[k], w) for k, w in g["inputs"].items()], list((g.get("minus") or {}).items()),
+                         [(k, (bottom.get(k), interior.get(k)), w) for k, w in g["pools"].items()])
+        return out, used
+
+    def _bury(self):
+        """Remove from the sea floor what dust and rivers added this step, as NEMO PlankTOM bgcsed does: for each group
+        the global integral of the inputs, less what the minus pools already lost, is taken from the pools, the same
+        fraction from every column. A pool is a bottom state or, for an interior tracer, its bottom layer. A pool
+        smaller than the demand is emptied and the rest is recorded as lacking. Weights convert to a common unit."""
+        m, cols = self.model, self.columns
+        at_bottom = (cols.bottom_index - 1, np.arange(cols.ncol))
+
+        def content(where):
+            b, i = where
+            return m.bottom_state[b] if b is not None else m.interior_state[i][at_bottom] * cols.h[at_bottom]
+
+        rows = []
+        for inputs, _, pools in self._burial.values():
+            rows.append(sum(w * v.value for v, w in inputs) * (self.dt_bio * cols.area))
+            rows += [w * content(where) * cols.area for _, where, w in pools]
+        sums = iter(cols.global_column_sums(np.stack(rows)))
+        lost = {}  # pool -> amount buried this step
+        for name, (inputs, minus, pools) in self._burial.items():
+            demand = max(next(sums) - sum(w * lost[k] for k, w in minus), 0.0)
+            have = [next(sums) for _ in pools]
+            total = sum(have)
+            buried = min(demand, max(total, 0.0))
+            fraction = buried / total if buried > 0.0 else 0.0
+            for (key, (b, i), _), amount in zip(pools, have):
+                lost[key] = amount * fraction
+                if b is not None:
+                    m.bottom_state[b] *= 1.0 - fraction
+                else:
+                    m.interior_state[i][at_bottom] *= 1.0 - fraction
+            self.burial_totals[name] += buried, demand - buried
 
     def _redistribute_year(self):
         cols = self.columns

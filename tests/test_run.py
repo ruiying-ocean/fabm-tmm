@@ -103,6 +103,26 @@ def test_redistribution_survives_a_restart_mid_year(mpiexec, tmp_path):
     assert max_rel_diff(chain, cont) < 1e-12
 
 
+def test_burial_does_not_depend_on_ranks_or_restarts(mpiexec, tmp_path):
+    passive_setup(tmp_path)
+    shutil.copy(DATA / "mops_burial.yaml", tmp_path / "passive.yaml")
+    cfg = tmp_path / "run_passive.yaml"
+    d = yaml.safe_load(open(cfg)); del d["initial_state"]
+    d["inputs"] = {**(d.get("inputs") or {}), "runoff/source": 0.0}
+    d["burial"] = {"p": {"inputs": {"det/burial": 1 / 86400}, "pools": {"pho/c": 1.0}}}
+    f = yaml.safe_load(open(tmp_path / "passive.yaml")); f["instances"]["pho"]["initialization"] = {"c": 5.0}
+    yaml.safe_dump(f, open(tmp_path / "passive.yaml", "w"), sort_keys=False)
+    yaml.safe_dump(d, open(cfg, "w"))
+    cli(mpiexec, 1, "run", cfg, tmp_path / "a.nc", "--days", 90, "--save-restart", tmp_path / "r1.nc")
+    cli(mpiexec, 3, "run", cfg, tmp_path / "b.nc", "--days", 90, "--restart", tmp_path / "r1.nc", "--save-restart", tmp_path / "r2.nc")
+    r = cli(mpiexec, 1, "run", cfg, tmp_path / "c.nc", "--days", 180, "--save-restart", tmp_path / "rc.nc")
+    _, chain = restart_fields(tmp_path / "r2.nc")
+    _, cont = restart_fields(tmp_path / "rc.nc")
+    assert np.nanmax(cont["pho_c"]) < 5.0  # burial acted
+    assert max_rel_diff(chain, cont) < 1e-12
+    assert "burial p:" in r.stdout + r.stderr
+
+
 def test_restart_from_other_step_refused(mpiexec, tmp_path):
     passive_setup(tmp_path / "a")
     cli(mpiexec, 1, "run", tmp_path / "a/run_passive.yaml", tmp_path / "a/out.nc", "--days", 1, "--save-restart", tmp_path / "r.nc")
