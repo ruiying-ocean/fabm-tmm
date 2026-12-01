@@ -10,13 +10,13 @@ matrix products run in C++. It implements the transport path fabm-tmm uses, not 
 
 ## Build
 
-`./dev_rebuild.sh` now builds both FABM and the C++ core. A normal package build also builds both libraries.
+`pip install` and `python setup.py build_ext --inplace` build both FABM and the C++ core.
 To build only the C++ core, from the repository root:
 
 ```sh
-cmake -S src/fabmtmm/native -B .dev-build/tmm_cpp \
+cmake -S src/fabmtmm/native -B build/tmm_cpp \
     -DCMAKE_BUILD_TYPE=Release -DTMM_CPP_DIR="$PWD/src/fabmtmm"
-cmake --build .dev-build/tmm_cpp --parallel
+cmake --build build/tmm_cpp --parallel
 ```
 
 This needs CMake and a C++17 compiler. The C++ library itself does not link to MPI or PETSc: mpi4py handles

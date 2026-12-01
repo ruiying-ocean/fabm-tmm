@@ -1,5 +1,0 @@
-# Optional: build fabm-planktom's uea (PlankTOM) models into the FABM library of a pip install. setup.cfg is not
-# expanded by a shell, so fill in the path: sed "s|\$FABMTMM_PLANKTOM|$FABMTMM_PLANKTOM|" setup.cfg.example > setup.cfg
-# (an editable install can skip this: ./dev_rebuild.sh builds the uea models from FABMTMM_PLANKTOM itself)
-[build_ext]
-cmake_opts=-DFABM_EXTRA_INSTITUTES=uea -DFABM_UEA_BASE=$FABMTMM_PLANKTOM

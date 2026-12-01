@@ -8,6 +8,6 @@ runs/
 src/fabmtmm/libfabm_*
 src/fabmtmm/libtmm_cpp.*
 .dev-build/
-setup.cfg
+build/
 __pycache__/
 *.egg-info/

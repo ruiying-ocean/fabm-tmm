@@ -16,7 +16,7 @@ def _kernels():
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     path = Path(__file__).with_name("libtmm_cpp" + suffix)
     if not path.exists():
-        raise RuntimeError("C++ transport library is missing; build it with ./dev_rebuild.sh")
+        raise RuntimeError("C++ transport library is missing; build it with: python setup.py build_ext --inplace")
     lib = ctypes.CDLL(str(path))
     i64, i32, real = ctypes.c_int64, ctypes.c_int, ctypes.c_double
     array = lambda dtype: np.ctypeslib.ndpointer(dtype=dtype, flags=("C_CONTIGUOUS", "ALIGNED"))

@@ -23,7 +23,7 @@ They were tested on macOS (Apple silicon), where the Xcode command line tools ar
 
    ```sh
    mamba create -n fabm-tmm -c conda-forge python=3.11 numpy scipy xarray netcdf4 h5py pyyaml mpi4py mpich \
-       cmake make fortran-compiler cxx-compiler pytest setuptools_scm
+       cmake make fortran-compiler cxx-compiler pytest "setuptools>=77.0.3" setuptools_scm wheel
    mamba activate fabm-tmm
    ```
 
@@ -35,11 +35,9 @@ They were tested on macOS (Apple silicon), where the Xcode command line tools ar
    cd fabm-tmm
    ```
 
-3. Install pyfabm, then fabm-tmm. Each compiles FABM and takes a minute or two; the second also builds the C++ transport
-   library.
+3. Install fabm-tmm. This compiles FABM and the C++ transport library, and takes about half a minute on a recent laptop.
 
    ```sh
-   pip install --no-deps ./extern/fabm
    pip install --no-deps -e .
    ```
 
@@ -53,8 +51,10 @@ Changes to the Python code take effect directly. After changing Fortran or C++ c
 following command, which recompiles only what changed:
 
 ```sh
-FABMTMM_ENV=$CONDA_PREFIX ./dev_rebuild.sh
+python setup.py build_ext --inplace
 ```
+
+fabm-tmm also installs pyfabm, without the libraries for running 0-D and 1-D models, so give it an environment of its own.
 
 Some commands need more packages:
 
