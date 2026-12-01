@@ -2,7 +2,7 @@
 
 Date: 2026-10-22. **Result: pass.**
 
-fabm-tmm (tmm4py + FABM) reproduces the user's fabmos (pygetm) PlankTOM run on the UVic matrices for 30 days. Both
+fabm-tmm (tmm4py + FABM) reproduces a fabmos (pygetm) PlankTOM run on the UVic matrices for 30 days. Both
 used the same matrices, forcing, initial state and PlankTOM library.
 - **Final state:** every tracer agrees to 7.0e-12 of its maximum.
 - **Conserved totals:** agree to 1.1e-15.
@@ -16,7 +16,7 @@ when it interpolates.
 
 | | fabmos | fabm-tmm |
 |---|---|---|
-| code | `~/fabmos` `src` at `0b38630`, copied to a scratch directory, run with `PYTHONPATH` | this repository |
+| code | fabmos `src` at `0b38630`, copied to a scratch directory, run with `PYTHONPATH` | this repository |
 | PlankTOM library | fabm-tmm's `src/fabmtmm/libfabm_tmm.dylib`, symlinked into the copy | the same file |
 | FABM, PlankTOM | FABM `87fb1b93` (fabmos's submodule), fabm-planktom `fabm-tmm-inputs` `4b28f5b` | same |
 | FABM yaml | `testcases/fabm_tmm_noriver.yaml` (rivers off) | same |
@@ -30,14 +30,15 @@ The runner sets dust to 0 where it is above 1e10 or NaN. That leaves this file u
 `np.array_equal`), so fabm-tmm reads the file directly. The file's records are January to December in order, from
 mixed years, and both models take them by position.
 
-The fabm-tmm run configuration, `runs/uvic_compare.yaml` (not tracked; `runs/` is ignored):
+The fabm-tmm run configuration, `runs/uvic_compare.yaml` (`FABM_PLANKTOM` is the fabm-planktom checkout, `UVIC` the
+`UVicOSUpicdefault` package; write both as absolute paths):
 
 ```yaml
 circulation: ../prepared/uvic_dt28800
-fabm_yaml: /Users/vhf24tbu/fabm-planktom-fabmtmm/testcases/fabm_tmm_noriver.yaml
+fabm_yaml: FABM_PLANKTOM/testcases/fabm_tmm_noriver.yaml
 biology_substeps: 1          # 2 for the second comparison (runs/uvic_compare_sub2.yaml)
 virtual_flux: forcing.nc:pe
-initial_state: /Users/vhf24tbu/fabmos/UVicOSUpicdefault/BiogeochemData/PlankTOM_INIT_UVic.nc
+initial_state: UVIC/BiogeochemData/PlankTOM_INIT_UVic.nc
 inputs:
   temperature: forcing.nc:temperature
   practical_salinity: forcing.nc:salinity
@@ -45,8 +46,8 @@ inputs:
   ice_area_fraction: forcing.nc:ice_area_fraction
   surface_downwelling_shortwave_flux: forcing.nc:shortwave
   surface_air_pressure: 101325.0
-  dust/dust_deposition_flux: /Users/vhf24tbu/fabmos/UVicOSUpicdefault/BiogeochemData/MERRA2_DUST.MONTHLY_UVic.raw.nc:DEP
-  iron/coastal_sediment_fraction: /Users/vhf24tbu/fabmos/UVicOSUpicdefault/BiogeochemData/PlankTOM_BATHY_UVic.nc:coastal_sediment_fraction
+  dust/dust_deposition_flux: UVIC/BiogeochemData/MERRA2_DUST.MONTHLY_UVic.raw.nc:DEP
+  iron/coastal_sediment_fraction: UVIC/BiogeochemData/PlankTOM_BATHY_UVic.nc:coastal_sediment_fraction
 output_diagnostics: [total_chlorophyll, total_carbon, total_nitrogen, total_phosphorus, total_silicate, total_iron,
                      dia_growth_c, mix_growth_c, coc_growth_c, pic_growth_c, pha_growth_c, fix_growth_c,
                      pom_small_c_flux, pom_large_c_flux, pom_huge_c_flux]
@@ -55,19 +56,21 @@ output_diagnostics: [total_chlorophyll, total_carbon, total_nitrogen, total_phos
 ## Commands
 
 ```sh
-SCRATCH=...   # any scratch directory
-cp -R ~/fabmos/src $SCRATCH/fabmos-src
-ln -sf ~/fabm-tmm/src/fabmtmm/libfabm_tmm.dylib $SCRATCH/fabmos-src/fabmos/libfabm_tmm.dylib
+SCRATCH=...        # any scratch directory
+FABMOS=... FABM_TMM=... FABM_PLANKTOM=...   # checkouts
+UVIC=...           # the UVicOSUpicdefault package
+cp -R $FABMOS/src $SCRATCH/fabmos-src
+ln -sf $FABM_TMM/src/fabmtmm/libfabm_tmm.dylib $SCRATCH/fabmos-src/fabmos/libfabm_tmm.dylib
 
 # fabmos (fabmos env)
-F=~/.local/share/mamba/envs/fabmos/bin
-PYTHONPATH=$SCRATCH/fabmos-src $F/mpiexec -n 4 $F/python ~/fabm-planktom-fabmtmm/tools/run_tmm_uvic.py \
-    ~/fabmos/UVicOSUpicdefault $SCRATCH/fabmos30.nc --years 0 --days 30 --bgc-timestep 28800 --interval-days 30 \
-    --fabm-yaml ~/fabm-planktom-fabmtmm/testcases/fabm_tmm_noriver.yaml --save-restart $SCRATCH/fabmos30_restart.nc \
+F=...              # its bin directory
+PYTHONPATH=$SCRATCH/fabmos-src $F/mpiexec -n 4 $F/python $FABM_PLANKTOM/tools/run_tmm_uvic.py \
+    $UVIC $SCRATCH/fabmos30.nc --years 0 --days 30 --bgc-timestep 28800 --interval-days 30 \
+    --fabm-yaml $FABM_PLANKTOM/testcases/fabm_tmm_noriver.yaml --save-restart $SCRATCH/fabmos30_restart.nc \
     > $SCRATCH/fabmos30.log 2>&1
 
 # fabm-tmm (fabm-tmm env)
-E=~/.local/share/mamba/envs/fabm-tmm/bin
+E=...              # its bin directory
 $E/mpiexec -n 4 $E/python -m fabmtmm.cli run runs/uvic_compare.yaml $SCRATCH/fabmtmm30.nc --days 30 \
     --interval-days 30 --save-restart $SCRATCH/fabmtmm30_restart.nc > $SCRATCH/fabmtmm30.log 2>&1
 
@@ -288,7 +291,7 @@ with 1 or 2 substeps.
 - The flux changes the surface layer by about `dt·pe/h` ≈ 1e-5 per step. Fast pools turn that into differences of
   1e-4 within 30 days.
 - With the order changed, the day-30 difference fell from 6e-4 to 7e-12. The order is now: inputs, `check_state`,
-  sources, virtual flux, Euler update. That keeps the virtual flux per biology substep, as the design asks.
+  sources, virtual flux, Euler update. That keeps the virtual flux per biology substep.
 - Test: `test_sources_come_from_the_state_before_the_virtual_flux`.
 
 **2. Which states are averaged into the means (fixed in fabm-tmm).** This caused up to 9e-2 in the means.
