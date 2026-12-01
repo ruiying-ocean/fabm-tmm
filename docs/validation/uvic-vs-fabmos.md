@@ -94,7 +94,7 @@ Original run times, before the block-transport patch, on the Mac, 4 ranks, 30 da
 ### Performance after block transport and host changes
 
 A fresh comparison on 2026-10-22 used the same setup above, with one numerical-library thread per MPI rank,
-three runs of each implementation in alternating order, and no profiler. The baseline is `31de447`, which
+three runs of each implementation in alternating order, and no profiler. The baseline is `5f63126`, which
 already includes the TMM block-transport patch. These are medians; wall time includes launch, setup, output,
 restart writing and shutdown.
 
@@ -198,7 +198,7 @@ float64 in both models, so the final state is checked at 1e-8.
 ## Differences per variable
 
 `max|Δ|/max|x|` per variable.
-- **Before:** fabm-tmm at `92092cd`.
+- **Before:** fabm-tmm at `4da5785`.
 - **After:** with the two fixes below.
 - **Means:** the 30-day means file; float32 floor 6e-8.
 - **Day 30:** the restart files, float64.

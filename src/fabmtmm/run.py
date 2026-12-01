@@ -32,7 +32,7 @@ class RunConfig:
     output_diagnostics: list = field(default_factory=list)
     redistribute: dict = field(default_factory=dict)  # horizontal diagnostic -> horizontal dependency, yearly (fabmos)
     burial: dict = field(default_factory=dict)  # group -> inputs, pools, minus: bury what rivers and dust add (Biology._bury)
-    transport: str = "cpp"  # the only transport; configs may name it (the tmm4py backend was removed after 1160b1f)
+    transport: str = "cpp"  # the only transport; configs may name it (the tmm4py backend was removed after f8928c4)
 
     @classmethod
     def from_yaml(cls, path):
@@ -69,7 +69,7 @@ def run(config, output, years, days=0, restart=None, save_restart=None, interval
     from mpi4py import MPI
 
     if config.transport != "cpp":
-        raise ValueError(f"transport {config.transport!r} is not available: only 'cpp' (tmm4py was removed after commit 1160b1f)")
+        raise ValueError(f"transport {config.transport!r} is not available: only 'cpp' (tmm4py was removed after commit f8928c4)")
     comm = MPI.COMM_WORLD
     prepared = read_prepared(config.circulation)
     grid = prepared.grid

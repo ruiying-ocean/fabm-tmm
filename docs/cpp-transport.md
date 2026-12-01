@@ -1,7 +1,7 @@
 # C++ transport
 
 fabm-tmm steps the transport matrices with its own C++ core. A run YAML may say `transport: cpp`, the only
-value. The tmm4py backend, used to validate this one, was removed after commit 1160b1f: check out that commit
+value. The tmm4py backend, used to validate this one, was removed after commit f8928c4: check out that commit
 to run against tmm4py again.
 
 The C++ core needs no tmm4py, PETSc/petsc4py or Numba. fabm-tmm needs FABM/pyfabm, mpi4py, NumPy, SciPy,
