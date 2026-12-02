@@ -33,8 +33,9 @@ def _curvilinear(values, lat_edges_s, lon_edges_s, grid):
     """Weighted mean of the finite source cells whose centre is nearest to each target cell (dry targets dropped)."""
     lat_edges_s, lon_edges_s = np.asarray(lat_edges_s, float), np.asarray(lon_edges_s, float)
     lat_c = (lat_edges_s[:-1] + lat_edges_s[1:]) / 2
-    lon_c = (lon_edges_s[:-1] + lon_edges_s[1:]) / 2
-    w = np.abs(np.diff(np.sin(np.radians(lat_edges_s))))[:, None] * np.abs(np.radians(np.diff(lon_edges_s)))[None]
+    dlon = (np.diff(lon_edges_s) + 180) % 360 - 180  # edges may wrap through the dateline
+    lon_c = lon_edges_s[:-1] + dlon / 2
+    w = np.abs(np.diff(np.sin(np.radians(lat_edges_s))))[:, None] * np.abs(np.radians(dlon))[None]
     cell = nearest_cell(*(a.ravel() for a in np.meshgrid(lat_c, lon_c, indexing="ij")), grid.geolat, grid.geolon)
     w = w.ravel()
     n = grid.geolat.size
@@ -79,6 +80,5 @@ def conservative(values, lat_edges_s, lon_edges_s, grid, fill=True):
             have = wet & np.isfinite(o)
             need = wet & ~have
             if need.any() and have.any():
-                chord = np.linalg.norm(xyz[need][:, None] - xyz[have][None], axis=-1)  # monotone in angle
-                o[need] = o[have][chord.argmin(axis=1)]
+                o[need] = o[have][cKDTree(xyz[have]).query(xyz[need])[1]]  # chord is monotone in angle
     return out

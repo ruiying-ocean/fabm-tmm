@@ -169,6 +169,33 @@ def test_fill_uses_true_positions():
 
 
 def test_regular_grid_unchanged():
+    """Pre-change separable formula, and dense nearest-wet fill, inlined as the reference."""
+    from fabmtmm.regrid import _overlap, edges_from_centres
     g = toy_grid(); assert g.geolat is None
-    ref = conservative(np.full((36, 72), 3.0), np.linspace(-90, 90, 37), np.linspace(0, 360, 73), g)
-    assert np.allclose(ref[g.nwet > 0], 3.0)
+    lat_s = np.linspace(-90, 90, 37); lon_s = np.linspace(0, 360, 73)
+    src = np.random.default_rng(3).random((2, 36, 72)); src[:, 8:12, 3:9] = np.nan; src[:, :, :4] = np.nan
+    wlat = _overlap(np.sin(np.radians(edges_from_centres(g.lat, -90, 90))), np.sin(np.radians(lat_s)))
+    wlon = sum(_overlap(edges_from_centres(g.lon), lon_s + s, ) for s in (-360.0, 0.0, 360.0))
+    fin = np.isfinite(src)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ref = (wlat @ np.where(fin, src, 0.0) @ wlon.T) / (wlat @ fin.astype(float) @ wlon.T)
+    wet = g.nwet > 0
+    ref = np.where(wet, ref, np.nan)
+    np.testing.assert_array_equal(conservative(src, lat_s, lon_s, g, fill=False), ref)
+    assert np.isnan(ref[:, wet]).any()  # the fill is exercised
+    lat2, lon2 = np.meshgrid(np.radians(g.lat), np.radians(g.lon), indexing="ij")
+    xyz = np.stack([np.cos(lat2) * np.cos(lon2), np.cos(lat2) * np.sin(lon2), np.sin(lat2)], -1)
+    for o in ref:
+        have = wet & np.isfinite(o); need = wet & ~have
+        d = np.linalg.norm(xyz[need][:, None] - xyz[have][None], axis=-1)
+        o[need] = o[have][d.argmin(1)]
+    np.testing.assert_array_equal(conservative(src, lat_s, lon_s, g), ref)
+
+
+def test_curvilinear_wrapped_source_edges():
+    g = curvi_grid(); src = np.random.default_rng(4).random((40, 120))
+    lon_w = (Q_LON + 180) % 360 - 180 + 150  # edges 150..180 then wrap to -180..
+    lon_w = np.where(lon_w > 180, lon_w - 360, lon_w)
+    g.geolon[:] = (g.geolon + 150 + 180) % 360 - 180  # same target, shifted by 150 deg
+    a = conservative(src, Q_LAT, Q_LON + 150, g)
+    np.testing.assert_allclose(conservative(src, Q_LAT, lon_w, g), a)
