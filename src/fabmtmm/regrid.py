@@ -1,6 +1,7 @@
 """Conservative (area-weighted) regridding of regular lat/lon fields onto a prepared grid."""
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 
 def edges_from_centres(c, lo=None, hi=None):
@@ -17,27 +18,62 @@ def _overlap(a, b):
     return np.clip(np.minimum(a1[:, None], b1[None]) - np.maximum(a0[:, None], b0[None]), 0, None)
 
 
+def _unit_vectors(lat, lon):
+    lat, lon = np.radians(lat), np.radians(lon)
+    return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1)
+
+
+def nearest_cell(lat, lon, geolat, geolon):
+    """Flat index into geolat.ravel() of the nearest (great circle) cell for each point of lat, lon."""
+    tree = cKDTree(_unit_vectors(geolat, geolon).reshape(-1, 3))  # chord is monotone in angle
+    return tree.query(_unit_vectors(np.asarray(lat, float), np.asarray(lon, float)))[1]
+
+
+def _curvilinear(values, lat_edges_s, lon_edges_s, grid):
+    """Weighted mean of the finite source cells whose centre is nearest to each target cell (dry targets dropped)."""
+    lat_edges_s, lon_edges_s = np.asarray(lat_edges_s, float), np.asarray(lon_edges_s, float)
+    lat_c = (lat_edges_s[:-1] + lat_edges_s[1:]) / 2
+    lon_c = (lon_edges_s[:-1] + lon_edges_s[1:]) / 2
+    w = np.abs(np.diff(np.sin(np.radians(lat_edges_s))))[:, None] * np.abs(np.radians(np.diff(lon_edges_s)))[None]
+    cell = nearest_cell(*(a.ravel() for a in np.meshgrid(lat_c, lon_c, indexing="ij")), grid.geolat, grid.geolon)
+    w = w.ravel()
+    n = grid.geolat.size
+    flat = values.reshape(-1, w.size)
+    out = np.full((flat.shape[0], n), np.nan)
+    for k, v in enumerate(flat):
+        f = np.isfinite(v)
+        num = np.bincount(cell[f], w[f] * v[f], n)
+        den = np.bincount(cell[f], w[f], n)
+        out[k] = np.where(den > 0, num / np.where(den > 0, den, 1), np.nan)
+    return out.reshape(values.shape[:-2] + grid.geolat.shape)
+
+
 def conservative(values, lat_edges_s, lon_edges_s, grid, fill=True):
     """Area-weighted mean of the finite source cells in each target cell; NaN on dry columns.
 
     With fill, wet cells without source data take the value of the nearest (great circle) wet cell with data.
     """
     values = np.asarray(values, float)
-    lat_e = np.radians(edges_from_centres(grid.lat, -90, 90))
-    lon_e = edges_from_centres(grid.lon)
-    wlat = _overlap(np.sin(lat_e), np.sin(np.radians(lat_edges_s)))
-    lon_s = np.asarray(lon_edges_s, float)
-    wlon = sum(_overlap(lon_e, lon_s + s) for s in (-360.0, 0.0, 360.0))  # periodic
-    finite = np.isfinite(values)
-    num = wlat @ np.where(finite, values, 0.0) @ wlon.T
-    den = wlat @ finite.astype(float) @ wlon.T
-    with np.errstate(invalid="ignore", divide="ignore"):
-        out = np.where(den > 0, num / den, np.nan)
+    if grid.geolat is not None:
+        out = _curvilinear(values, lat_edges_s, lon_edges_s, grid)
+    else:
+        lat_e = np.radians(edges_from_centres(grid.lat, -90, 90))
+        lon_e = edges_from_centres(grid.lon)
+        wlat = _overlap(np.sin(lat_e), np.sin(np.radians(lat_edges_s)))
+        lon_s = np.asarray(lon_edges_s, float)
+        wlon = sum(_overlap(lon_e, lon_s + s) for s in (-360.0, 0.0, 360.0))  # periodic
+        finite = np.isfinite(values)
+        num = wlat @ np.where(finite, values, 0.0) @ wlon.T
+        den = wlat @ finite.astype(float) @ wlon.T
+        with np.errstate(invalid="ignore", divide="ignore"):
+            out = np.where(den > 0, num / den, np.nan)
     wet = grid.nwet > 0
     out = np.where(wet, out, np.nan)
     if fill:
-        lat2, lon2 = np.meshgrid(np.radians(grid.lat), np.radians(grid.lon), indexing="ij")
-        xyz = np.stack([np.cos(lat2) * np.cos(lon2), np.cos(lat2) * np.sin(lon2), np.sin(lat2)], -1)
+        if grid.geolat is not None:
+            xyz = _unit_vectors(grid.geolat, grid.geolon)
+        else:
+            xyz = _unit_vectors(*np.meshgrid(grid.lat, grid.lon, indexing="ij"))
         for idx in np.ndindex(out.shape[:-2]):
             o = out[idx]
             have = wet & np.isfinite(o)

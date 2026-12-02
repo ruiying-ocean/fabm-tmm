@@ -1,6 +1,7 @@
 import numpy as np
 
-from fabmtmm.regrid import conservative
+from fabmtmm.prepared import PreparedGrid
+from fabmtmm.regrid import conservative, nearest_cell
 from helpers import R_EARTH, toy_grid
 
 
@@ -117,3 +118,57 @@ def test_climatology_rejects_missing_month():
     short = da.isel(valid_time=~((time.year == 2005) & (time.month == 7)))
     with pytest.raises(ValueError, match=r"TESTSRC.*\{7: 29\}"):
         monthly_climatology(short, source="TESTSRC")
+
+
+def curvi_grid(dry=((2, 3), (5, 10), (8, 20))):
+    """1-degree target over lat 0-10, lon 0-30 whose true latitudes are tilted along i, with a few dry cells."""
+    lat = np.arange(0.5, 10); lon = np.arange(0.5, 30)
+    geolon, geolat = np.meshgrid(lon, lat)
+    geolat = geolat + 0.3 * np.arange(30)[None, :] / 10
+    nwet = np.ones((10, 30), dtype=np.int32)
+    for d in dry:
+        nwet[d] = 0
+    area = np.ones((nwet > 0).sum()); dz = np.ones(nwet[nwet > 0].sum())
+    return PreparedGrid(lon, lat, np.array([0.0, 1.0]), nwet, area, dz, dz, geolon, geolat)
+
+
+Q_LAT = np.linspace(0, 10, 41); Q_LON = np.linspace(0, 30, 121)
+
+
+def test_curvilinear_constant_is_preserved():
+    g = curvi_grid()
+    out = conservative(np.full((2, 40, 120), 5.0), Q_LAT, Q_LON, g)
+    assert np.allclose(out[:, g.nwet > 0], 5.0)
+    assert np.isnan(out[:, g.nwet == 0]).all()
+
+
+def test_curvilinear_land_only_values_stay_on_land():
+    g = curvi_grid()
+    j, i = np.nonzero(g.nwet == 0)
+    cell = nearest_cell(*np.meshgrid((Q_LAT[1:] + Q_LAT[:-1]) / 2, (Q_LON[1:] + Q_LON[:-1]) / 2, indexing="ij"), g.geolat, g.geolon)
+    src = np.where(np.isin(cell, j * 30 + i), 100.0, 0.0)
+    out = conservative(src, Q_LAT, Q_LON, g, fill=False)
+    assert src.max() == 100.0 and np.nanmax(out[g.nwet > 0]) == 0.0
+
+
+def test_curvilinear_ignores_longitude_convention_and_nan():
+    g = curvi_grid(); src = np.random.default_rng(2).random((40, 120)); src[3:6, 10:20] = np.nan
+    a = conservative(src, Q_LAT, Q_LON, g)
+    np.testing.assert_allclose(a, conservative(src, Q_LAT, Q_LON - 360.0, g))
+    assert np.isfinite(a[g.nwet > 0]).all()
+
+
+def test_fill_uses_true_positions():
+    g = curvi_grid(dry=())
+    g.geolon[0, 0] = 29.5  # truly next to the last column, though nominally at lon 0.5
+    src = np.full((40, 120), np.nan)
+    src[:, 100:] = 1.0; src[:, 20:30] = 2.0  # lon 5-7.5 holds 2, lon 25-30 holds 1
+    src[0:4, :] = np.nan  # nothing under cell (0, 0)
+    out = conservative(src, Q_LAT, Q_LON, g)
+    assert out[0, 0] == 1.0  # nominal nearest data would be 2.0
+
+
+def test_regular_grid_unchanged():
+    g = toy_grid(); assert g.geolat is None
+    ref = conservative(np.full((36, 72), 3.0), np.linspace(-90, 90, 37), np.linspace(0, 360, 73), g)
+    assert np.allclose(ref[g.nwet > 0], 3.0)
