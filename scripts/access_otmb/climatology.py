@@ -25,12 +25,14 @@ def files(raw, var, table):
 
 def climatology(raw, var, table, years):
     """(month, ...) mean over the years, one year in memory at a time (no dask): umo for 30 years is ~8 GB."""
-    total, done = None, set()
+    total, done, encoding = None, set(), {}
     for f in files(raw, var, table):
         with xr.open_dataset(f) as ds:
             da = ds[var]
             encoding = {k: da.encoding[k] for k in ("_FillValue", "dtype") if k in da.encoding}
             for y in sorted(set(da.time.dt.year.values.tolist()) & set(range(years[0], years[1] + 1))):
+                if y in done:
+                    raise ValueError(f"{var}: year {y} is in more than one file")
                 clim = monthly_climatology(da, (y, y), f"{f.name} {y}").astype("f8")
                 total = clim if total is None else total + clim
                 done.add(y)
@@ -48,12 +50,15 @@ def main(argv=None):
     p.add_argument("out", type=Path, help="output directory")
     p.add_argument("--years", type=int, nargs=2, required=True, metavar=("Y0", "Y1"), help="first and last year")
     a = p.parse_args(argv)
+    if a.years[0] > a.years[1]:
+        p.error("--years: Y0 must not be after Y1")
     a.out.mkdir(parents=True, exist_ok=True)
     years = tuple(a.years)
     with xr.set_options(keep_attrs=True):
         transport = {v: climatology(a.raw, v, t, years) for v, t in TRANSPORT.items()}
         for m in range(1, 13):
-            ds = xr.Dataset({v: da.sel(month=m, drop=True) for v, da in transport.items()})
+            # only index coordinates: u- and v-point lat/lon differ and would not merge
+            ds = xr.Dataset({v: da.sel(month=m, drop=True).reset_coords(drop=True) for v, da in transport.items()})
             ds.to_netcdf(a.out / f"transport_{m:02d}.nc", encoding={v: da.encoding for v, da in transport.items()})
         # only index coordinates: the ocean's 2-D lat/lon may share names with the atmosphere's 1-D axes
         forcing = xr.Dataset({v: climatology(a.raw, v, t, years).reset_coords(drop=True) for v, t in FORCING.items()})

@@ -5,6 +5,7 @@ import scipy.sparse
 
 from fabmtmm.convert_access import otmb_order, pick_dt, read_T, surface_row_error
 from fabmtmm.convert_ocim import ocim_step_matrices
+from fabmtmm.petscio import read_mat
 
 NX, NY, NZ = 3, 2, 4
 DEPTHS = {(0, 0): 4, (1, 0): 2, (2, 0): 1, (0, 1): 3, (1, 1): 4, (2, 1): 2}  # (i, j) -> wet levels
@@ -115,8 +116,9 @@ def test_convert_access_end_to_end_synthetic(tmp_path, monkeypatch):
     rng = np.random.default_rng(1)
     otmb, clim = tmp_path / "otmb", tmp_path / "clim"
     otmb.mkdir(), clim.mkdir()
-    for m in range(1, 13):
-        T = conservative_T(len(L), volcello[k, j, i], rng).tocoo()
+    Ts = [conservative_T(len(L), volcello[k, j, i], rng) for m in range(12)]
+    for m, T in enumerate(Ts, 1):
+        T = T.tocoo()
         write_T(otmb / f"T_{m:02d}.nc", T.row + 1, T.col + 1, T.data, L, version="0.9.9")
     lat = np.array([[-40.0, -41, -40], [20, 21, 22]])
     lon = np.array([[100.0, -140, -20], [100, -140, -20]])  # one row wraps through the dateline
@@ -152,6 +154,11 @@ def test_convert_access_end_to_end_synthetic(tmp_path, monkeypatch):
     assert np.allclose(g.lon, [100, 220, 340]) and (np.diff(g.lat) > 0).all()
     assert np.array_equal(g.z_interface, z) and np.allclose(g.dz, np.diff(z)[g.point_k])
     assert np.allclose(g.volume, g.dz * g.area[np.repeat(np.arange(g.ncol), g.column_length)])
+    # mass checks hold for any order or sign (split_by_column resets the diagonal), so compare the matrices
+    perm = otmb_order(L, NX, NY, NZ)[0]
+    want = ocim_step_matrices(-Ts[0][perm][:, perm] * (365.25 * 86400), prepared_columns(), g.volume, 28800.0)
+    for name, W in zip(("Ae_00", "Ai_00"), want):
+        assert abs(read_mat(tmp_path / "out" / name) - W).max() < 1e-12 * abs(W).max()
     f = xr.load_dataset(tmp_path / "out" / "forcing.nc")
     units = {"wind_speed": "m s-1", "ice_area_fraction": "1", "shortwave": "W m-2", "dust_deposition_flux": "kg m-2 s-1"}
     assert {n: f[n].attrs["units"] for n in units} == units
