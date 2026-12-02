@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 from pathlib import Path
 
@@ -91,3 +92,19 @@ def test_fresh_writer_overwrites_partial_file(tmp_path):
         w.add(c, 86400.0); w.flush_if_due(1 / 360)
     with netCDF4.Dataset(tmp_path / "m.nc") as ds:
         assert ds["time"][:].tolist() == [0.5]
+
+
+@pytest.mark.parametrize("curvilinear", [True, False])
+def test_output_geolat_only_when_grid_has_it(tmp_path, curvilinear):
+    g = toy_grid()
+    if curvilinear:
+        g = dataclasses.replace(g, geolon=g.lon[None, :] + g.lat[:, None], geolat=g.lat[:, None] + 0 * g.lon[None, :] + 0.5)
+    cols = serial_columns(g); b = Biology(DATA / "npzd.yaml", cols, INPUTS, 3600.0)
+    c = [np.full(cols.npoint, 2.5) for _ in b.interior_names]
+    w = MeanWriter(tmp_path / "m.nc", g, cols, b, 1, [])
+    w.add(c, 86400.0); w.flush_if_due(1 / 360)
+    with netCDF4.Dataset(tmp_path / "m.nc") as ds:
+        assert ("geolat" in ds.variables) == curvilinear and ("geolon" in ds.variables) == curvilinear
+        if curvilinear:
+            assert ds["geolat"].dimensions == ("lat", "lon") and ds["geolon"].units == "degrees_east"
+            assert np.array_equal(ds["geolat"][:], g.geolat) and np.array_equal(ds["geolon"][:], g.geolon)

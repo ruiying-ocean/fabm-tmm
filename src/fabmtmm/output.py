@@ -30,6 +30,9 @@ def _create_coords(ds, grid):
     for name, dims, vals, units in (("z", ("z",), (grid.z_interface[:-1] + grid.z_interface[1:]) / 2, "m"),
                                     ("lat", ("lat",), grid.lat, "degrees_north"), ("lon", ("lon",), grid.lon, "degrees_east")):
         v = ds.createVariable(name, "f8", dims); v[:] = vals; v.units = units
+    if grid.geolat is not None:  # true cell positions; lat/lon stay the nominal axes
+        for name, vals, units in (("geolat", grid.geolat, "degrees_north"), ("geolon", grid.geolon, "degrees_east")):
+            v = ds.createVariable(name, "f8", ("lat", "lon")); v[:] = vals; v.units = units
 
 
 class MeanWriter:
