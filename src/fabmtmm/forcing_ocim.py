@@ -33,6 +33,16 @@ def _regrid_months(clim, grid, lat="latitude", lon="longitude"):
     return conservative(clim.transpose(..., lat, lon).values, la_e, lo_e, grid)
 
 
+def merra2_dust(merra2_dir, grid):
+    """(12, lat, lon) MERRA-2 total (dry + wet, all bins) dust deposition, kg m-2 s-1, on the grid."""
+    totals = []
+    for f in sorted(Path(merra2_dir).glob("**/*.nc4")):
+        with xr.open_dataset(f) as ds:
+            totals.append(sum(ds[v] for v in DUST).isel(time=0, drop=True).expand_dims(time=ds.time.values[:1]).load())
+    dust = xr.concat(totals, "time")
+    return _regrid_months(monthly_climatology(dust, source="MERRA-2 M2TMNXADG"), grid, "lat", "lon")
+
+
 def add_public_forcing(prepared_dir, era5_dir, merra2_dir):
     grid = read_prepared(prepared_dir).grid
     era5_dir, merra2_dir = Path(era5_dir), Path(merra2_dir)
@@ -47,14 +57,7 @@ def add_public_forcing(prepared_dir, era5_dir, merra2_dir):
     fields["ice_area_fraction"] = (np.clip(era5("sea_ice_cover", "siconc"), 0, 1), "1", ERA5)
     fields["shortwave"] = (era5("surface_net_solar_radiation", "ssr", scale=1 / 86400), "W m-2", ERA5)
 
-    files = sorted(merra2_dir.glob("**/*.nc4"))
-    totals = []
-    for f in files:
-        with xr.open_dataset(f) as ds:
-            totals.append(sum(ds[v] for v in DUST).isel(time=0, drop=True).expand_dims(time=ds.time.values[:1]).load())
-    dust = xr.concat(totals, "time")
-    fields["dust_deposition_flux"] = (
-        _regrid_months(monthly_climatology(dust, source="MERRA-2 M2TMNXADG"), grid, "lat", "lon"), "kg m-2 s-1", MERRA2)
+    fields["dust_deposition_flux"] = (merra2_dust(merra2_dir, grid), "kg m-2 s-1", MERRA2)
 
     path = Path(prepared_dir) / "forcing.nc"
     with xr.open_dataset(path) as ds:

@@ -24,6 +24,12 @@ def _convert_ocim(a):
     convert_ocim(a.outdir, a.variant, a.dt, a.year_days)
 
 
+def _convert_access(a):
+    from .convert_access import convert_access
+
+    convert_access(a.otmb_dir, a.clim_dir, a.outdir, a.merra2, a.dt, a.year_days)
+
+
 def _convert_khatiwala(a):
     from .convert_khatiwala import convert_khatiwala
 
@@ -61,6 +67,14 @@ def main(argv=None):
     s.add_argument("--year-days", type=float, default=360.0, help="model year in days, 360, 365 or 365.25: what a run's --years means and the length of the monthly cycle")
     s.add_argument("--dt", type=float, default=28800.0, help="transport time step (s)")
     s.set_defaults(func=_convert_ocim)
+    s = sub.add_parser("convert-access", help="prepare an ACCESS-ESM1-5 circulation from OTMB matrices")
+    s.add_argument("otmb_dir", type=Path, help="T_01.nc ... T_12.nc from scripts/access_otmb/build.jl")
+    s.add_argument("clim_dir", type=Path, help="output of scripts/access_otmb/climatology.py")
+    s.add_argument("outdir", type=Path)
+    s.add_argument("--merra2", type=Path, required=True, help="MERRA-2 M2TMNXADG files for dust deposition")
+    s.add_argument("--dt", type=float, help="transport time step (s); default: the largest of 8, 4, 2 h that is stable")
+    s.add_argument("--year-days", type=float, default=365.0, help="model year in days, 360, 365 or 365.25: what a run's --years means and the length of the monthly cycle")
+    s.set_defaults(func=_convert_access)
     s = sub.add_parser("convert-khatiwala", help="prepare a circulation from a Khatiwala TMM package")
     s.add_argument("package", type=Path)
     s.add_argument("outdir", type=Path)
