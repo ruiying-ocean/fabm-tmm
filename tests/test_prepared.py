@@ -74,3 +74,27 @@ def test_year_length(tmp_path):
     assert read_prepared(tmp_path / "b").year_days == 360.0
     with pytest.raises(ValueError, match="year length"):
         write_prepared(tmp_path / "c", g, [I], [I], 21600.0, "toy", None, year_days=364.0)
+
+
+def _write_toy(d, g):
+    eye = [scipy.sparse.eye(g.npoint, format="csr")]
+    write_prepared(d, g, eye, eye, 3600.0, "toy", None)
+
+
+def test_geo_positions_round_trip(tmp_path):
+    g = toy_grid()
+    g.geolat = 10.0 * np.arange(12.0).reshape(3, 4)
+    g.geolon = np.arange(12.0).reshape(3, 4)
+    _write_toy(tmp_path, g)
+    back = read_prepared(tmp_path).grid
+    np.testing.assert_array_equal(back.geolat, g.geolat)
+    np.testing.assert_array_equal(back.column_lat, g.geolat[g.nwet > 0])
+    np.testing.assert_array_equal(back.column_lon, g.geolon[g.nwet > 0])
+
+
+def test_old_grid_has_no_geo(tmp_path):
+    _write_toy(tmp_path, toy_grid())
+    back = read_prepared(tmp_path).grid
+    assert back.geolat is None and back.geolon is None
+    np.testing.assert_array_equal(back.column_lat, back.lat[np.nonzero(back.nwet > 0)[0]])
+    np.testing.assert_array_equal(back.column_lon, back.lon[np.nonzero(back.nwet > 0)[1]])

@@ -29,7 +29,7 @@ class LocalColumns:
         self.volume = grid.volume[pts]
         self.area = grid.area[cols]
         self.bottom_depth = grid.bottom_depth[cols]
-        self.latitude = grid.lat[np.nonzero(grid.nwet > 0)[0]][cols]
+        self.latitude = grid.column_lat[cols]
         self.h = self.from_fabm_zeros()
         self.to_fabm(grid.dz[pts], self.h)
         self.depth = self.from_fabm_zeros()

@@ -22,6 +22,8 @@ class PreparedGrid:
     area: np.ndarray  # (ncol,) m2
     dz: np.ndarray  # (npoint,) m
     volume: np.ndarray  # (npoint,) m3
+    geolon: np.ndarray | None = None  # (ny, nx) degrees, true cell positions (tripolar grids)
+    geolat: np.ndarray | None = None
 
     @property
     def nz(self):
@@ -34,6 +36,18 @@ class PreparedGrid:
     @property
     def npoint(self):
         return self.dz.size
+
+    @property
+    def column_lon(self):
+        if self.geolon is None:
+            return self.lon[np.nonzero(self.nwet > 0)[1]]
+        return self.geolon[self.nwet > 0]
+
+    @property
+    def column_lat(self):
+        if self.geolat is None:
+            return self.lat[np.nonzero(self.nwet > 0)[0]]
+        return self.geolat[self.nwet > 0]
 
     @property
     def column_j(self):  # per point
@@ -104,13 +118,17 @@ def write_prepared(directory, grid, Ae, Ai, dt, source, forcing, year_days=360.0
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     n = len(Ae)
+    variables = {
+        "nwet": (("lat", "lon"), grid.nwet.astype(np.int32)),
+        "area": (("column",), grid.area),
+        "dz": (("point",), grid.dz),
+        "volume": (("point",), grid.volume),
+    }
+    for name in ("geolon", "geolat"):
+        if getattr(grid, name) is not None:
+            variables[name] = (("lat", "lon"), getattr(grid, name))
     xr.Dataset(
-        {
-            "nwet": (("lat", "lon"), grid.nwet.astype(np.int32)),
-            "area": (("column",), grid.area),
-            "dz": (("point",), grid.dz),
-            "volume": (("point",), grid.volume),
-        },
+        variables,
         coords={"lon": grid.lon, "lat": grid.lat, "z_interface": grid.z_interface},
         attrs={"transport_timestep": float(dt), "source": source, "n_matrices": n,
                "year_length_days": float(year_days), "calendar": YEAR_CALENDARS[year_days]},
@@ -133,6 +151,7 @@ def read_prepared(directory):
         grid = PreparedGrid(
             ds.lon.values, ds.lat.values, ds.z_interface.values, ds.nwet.values.astype(int),
             ds.area.values, ds.dz.values, ds.volume.values,
+            *(ds[n].values if n in ds else None for n in ("geolon", "geolat")),
         )
         return PreparedCirculation(
             directory, grid, float(ds.attrs["transport_timestep"]), int(ds.attrs["n_matrices"]), str(ds.attrs["source"]),

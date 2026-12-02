@@ -33,3 +33,9 @@ def test_global_sums_identical_for_1_and_3_ranks(mpiexec):
 def test_more_ranks_than_columns(mpiexec):
     r = mpiexec(8, MPI_COLUMNS, check=False)
     assert r.returncode != 0 and "more MPI ranks than water columns" in r.stderr
+
+
+def test_latitude_uses_geolat():
+    g = toy_grid()
+    g.geolat = 10.0 * np.arange(12.0).reshape(3, 4)
+    np.testing.assert_array_equal(serial_columns(g).latitude, g.column_lat)
