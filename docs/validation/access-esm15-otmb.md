@@ -17,7 +17,7 @@ built with OceanTransportMatrixBuilder.jl (OTMB) 0.8.3 and prepared for fabm-tmm
 ## Pipeline as run
 
 The raw CMIP6 files are in `~/data/access_esm15` (Mac), outside the repository. The comment on each command says
-which task ran it. Task 9's commands ran with `PYTHONPATH=src FI_PROVIDER=tcp`.
+which task ran it. Task 9 ran `fabm-tmm …` as `PYTHONPATH=$PWD/src FI_PROVIDER=tcp python -m fabmtmm.cli …`.
 
     python scripts/access_otmb/fetch.py ~/data/access_esm15 --years 1071 1100                                # Task 6
     python scripts/access_otmb/climatology.py ~/data/access_esm15 ~/data/access_esm15_clim --years 1071 1100 # Task 7
@@ -51,9 +51,11 @@ error after all files were written.
 | mean | 0.0024 | 0.0024 | 0.0023 | 0.0022 | 0.0021 | 0.0022 | 0.0023 | 0.0023 | 0.0022 | 0.0021 | 0.0021 | 0.0022 |
 
 These numbers are larger than the freshwater effect itself. `Ae` holds only the explicit (horizontal) part of the
-step, and that part's row sums are not zero even for a divergence-free circulation. OCIM2, which has no freshwater
-divergence, gives a max of 0.012 and a mean of 0.0009 on the same measure. The freshwater effect is the row sum of the
-whole step, `Ai·Ae·1 − 1`. For January this is 0.0141 at most and 4.1e-5 on average over the surface points, and zero
+step. The split sets each part's diagonal so that the part conserves tracer mass, not so that its rows sum to zero.
+`Ae`'s row sums therefore mix a split term, which is there even for a divergence-free circulation, with the share of
+the freshwater divergence that falls in the horizontal part. OCIM2, which has no freshwater divergence, gives a max
+of 0.012 and a mean of 0.0009 on the same measure. The freshwater effect alone is the row sum of the whole step,
+`Ai·Ae·1 − 1`. For January this is 0.0141 at most and 4.1e-5 on average over the surface points, and zero
 below the surface. OCIM2 gives 2.3e-9 at most. In other words, one 8-hour step can dilute or concentrate the
 surface cell with the largest freshwater flux by up to 1.4 %. The largest flux is at the Amazon mouth (Task 7). As
 the constraints require, this stays in the matrix and there is no `pe` virtual flux. The volume-weighted mean of the
@@ -77,7 +79,7 @@ over the 12 months, with `dt_yr = dt / (365.25 × 86400)`. Volume-weighted means
 ![zonal-mean ideal age](access-esm15-otmb-age.png)
 
 The global mean is of the expected order (several hundred years), and the deep North Pacific is the oldest water.
-Its oldest water lies near the bottom at 30–50°N, and the Atlantic is about four times younger. The Southern Ocean
+In the zonal mean (figure) its oldest water lies near the bottom at about 30–50°N, and the Atlantic is about four times younger. The Southern Ocean
 is about as old as in OCIM2. Compared with OCIM2, ACCESS has an older deep North Pacific and an older deep North
 Atlantic, but the same global mean.
 
@@ -122,7 +124,7 @@ ones are:
         --grid prepared/access_esm15_picontrol_dt28800/grid.nc \
         --output prepared/access_esm15_picontrol_dt28800/PlankTOM_BATHY_ACCESS.nc
 
-- **Initial state:** took 13 s and 1 GB. Mean values (the source file's mean in brackets):
+- **Initial state:** took 13 s, with a peak footprint of 0.3 GB (RSS 1.0 GB). Mean values (the source file's mean in brackets):
   - `din_n` 30.9 (30.3) µmol/kg
   - `po4_p` 2.17 (2.12) µmol/kg
   - `sil_si` 89.8 (88.2) µmol/kg
@@ -139,7 +141,7 @@ ones are:
   depths). `PlankTOM_INIT_OCIM.nc` came from a different iron file. Its `fer_fe` differs from what this file gives on
   the OCIM2 grid, and its other six tracers match (Task 8). The 2026-10-22 plan names
   `Huang2022_dFe_AM_expanded.nc`. The two circulations therefore start from slightly different iron fields.
-- **Coastal fraction:** took 237 s and 1.1 GB. It covers 69,782 ocean columns. The sea-floor fraction summed over
+- **Coastal fraction:** took 237 s, with a peak footprint of 1.1 GB (RSS 2.0 GB). It covers 69,782 ocean columns. The sea-floor fraction summed over
   each column has a mean of 0.984 (minimum 0.001, maximum 1).
 - **File layout:** the same variables, dtype (float64) and `(z, y, x)` layout as the OCIM2 files, on the 50 × 300 ×
   360 grid.
@@ -177,7 +179,7 @@ Like that config, it uses `transport: cpp` and `biology_substeps: 1`.
 **Result:** job 5247321 finished cleanly (COMPLETED, 04:17–05:28 on 3 Dec, wall time 1 h 11 min). It wrote
 `years_001-002.nc` (2 annual means), `restart_002.nc` and `years_001-002.done`.
 - **Speed:** the main loop took 3998.6 s for 2 years, about **2000 s per model year** on 32 ranks. The UVic run
-  `uvic_default_ddfe1d5` takes about 46 s per year (228.5 s for 5 years). ACCESS has 26 times as many points, and its
+  `uvic_default_ddfe1d5` takes about 46 s per year (228.5 s for 5 years). ACCESS has 31 times as many points (2,665,319 against 87,307), and its
   `Ai` has dense 50-level column blocks. The node, compute063, was shared with another user's jobs (load 53 on 64
   cores), so this time is an upper bound.
 - **NaNs:** none at wet points in any of the 68 output fields. The only non-finite values are the 2 × 38,218 land
