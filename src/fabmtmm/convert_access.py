@@ -75,9 +75,9 @@ def convert_access(otmb_dir, clim_dir, outdir, merra2_dir, dt=None, year_days=36
 
     with xr.open_dataset(clim_dir / "areacello.nc") as ds:
         geolat, geolon = _latlon(ds)
-        area = ds.areacello.values
+        area = ds.areacello.values.astype(np.float64)  # CMIP float32; the C++ repair takes float64 volumes
     with xr.open_dataset(clim_dir / "volcello.nc") as ds:
-        volcello, lev_bnds = ds.volcello.values, ds.lev_bnds.values
+        volcello, lev_bnds = ds.volcello.values.astype(np.float64), ds.lev_bnds.values
     wet = np.isfinite(volcello) & (volcello > 0)
     if wet.shape != dims[::-1] or wet.sum() != len(Lwet) or not wet[k, j, i].all():
         raise ValueError("the OTMB wet points differ from the wet cells of volcello")
