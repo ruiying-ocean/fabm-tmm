@@ -12,6 +12,7 @@ import re
 import sys
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 NODES = [
@@ -127,6 +128,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("out", type=Path)
     p.add_argument("--years", type=int, nargs=2, metavar=("Y0", "Y1"))
+    p.add_argument("--jobs", type=int, default=8, help="parallel downloads")
     p.add_argument("--list", action="store_true", help="print what exists and download nothing")
     a = p.parse_args(argv)
     lst = listing()
@@ -137,8 +139,9 @@ def main(argv=None):
     todo = [(n, f) for (_, table), fs in lst.items() for n, f in fs.items()
             if table == "Ofx" or (f["span"][1] // 12 >= y0 and f["span"][0] // 12 <= y1)]
     print(f"{len(todo)} files, {sum(f['size'] for _, f in todo) / 1e9:.1f} GB")
-    for n, f in todo:
-        download(n, f, a.out)
+    with ThreadPoolExecutor(a.jobs) as pool:  # each connection is throttled to ~200 kB/s, so go parallel
+        for _ in pool.map(lambda nf: download(*nf, a.out), todo):
+            pass
 
 
 if __name__ == "__main__":
