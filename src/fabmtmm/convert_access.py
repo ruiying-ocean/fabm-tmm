@@ -99,8 +99,8 @@ def convert_access(otmb_dir, clim_dir, outdir, merra2_dir, dt=None, year_days=36
     Ae, Ai = zip(*(ocim_step_matrices(TR, column, grid.volume, dt) for TR in TRs))
     del TRs
     for m, A in enumerate(Ae, 1):
-        log.info("month %02d: surface row sums of Ae differ from 1 by max %.3g, mean %.3g (freshwater flux)",
-                 m, *surface_row_error(A, grid.point_k == 0))
+        log.info("month %02d: surface row sums of Ae differ from 1 by max %.3g, mean %.3g "
+                 "(explicit part only: split plus freshwater)", m, *surface_row_error(A, grid.point_k == 0))
 
     with xr.open_dataset(clim_dir / "forcing_clim.nc") as ds:
         clim = ds.load()

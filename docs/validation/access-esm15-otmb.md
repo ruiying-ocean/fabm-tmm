@@ -16,17 +16,17 @@ built with OceanTransportMatrixBuilder.jl (OTMB) 0.8.3 and prepared for fabm-tmm
 
 ## Pipeline as run
 
-The raw CMIP6 files are in `~/data/access_esm15` (Mac), outside the repository. Steps 1–3 ran in earlier tasks.
-Step 4 ran here.
+The raw CMIP6 files are in `~/data/access_esm15` (Mac), outside the repository. The comment on each command says
+which task ran it. Task 9's commands ran with `PYTHONPATH=src FI_PROVIDER=tcp`.
 
-    python scripts/access_otmb/fetch.py ~/data/access_esm15 --years 1071 1100
-    python scripts/access_otmb/climatology.py ~/data/access_esm15 ~/data/access_esm15_clim --years 1071 1100
-    julia --project=scripts/access_otmb scripts/access_otmb/build.jl ~/data/access_esm15_clim ~/data/access_esm15_otmb
-    scripts/download_merra2_dust.sh            # MERRA-2 M2TMNXADG 1991–2020, 360 files into ~/data/merra2
+    python scripts/access_otmb/fetch.py ~/data/access_esm15 --years 1071 1100                                # Task 6
+    python scripts/access_otmb/climatology.py ~/data/access_esm15 ~/data/access_esm15_clim --years 1071 1100 # Task 7
+    julia --project=scripts/access_otmb scripts/access_otmb/build.jl ~/data/access_esm15_clim ~/data/access_esm15_otmb  # Task 7
+    scripts/download_merra2_dust.sh    # controller, before Task 9: MERRA-2 M2TMNXADG 1991–2020, 360 files in ~/data/merra2
     fabm-tmm convert-access ~/data/access_esm15_otmb ~/data/access_esm15_clim \
-        prepared/access_esm15_picontrol_dt28800 --merra2 ~/data/merra2
-    fabm-tmm check prepared/access_esm15_picontrol_dt28800
-    python scripts/steady_age_check.py --age prepared/access_esm15_picontrol_dt28800 ~/data/access_esm15_age.nc
+        prepared/access_esm15_picontrol_dt28800 --merra2 ~/data/merra2                                     # Task 9
+    fabm-tmm check prepared/access_esm15_picontrol_dt28800                                                 # Task 9
+    python scripts/steady_age_check.py --age prepared/access_esm15_picontrol_dt28800 ~/data/access_esm15_age.nc  # Task 9
 
 `convert-access` first wrote the output to a temporary name, which was then renamed to the `dt28800` name once it
 had chosen the time step. It took 164 s with a peak memory footprint of 25 GB. The prepared directory is 18 GB, with
