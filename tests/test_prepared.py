@@ -98,3 +98,14 @@ def test_old_grid_has_no_geo(tmp_path):
     assert back.geolat is None and back.geolon is None
     np.testing.assert_array_equal(back.column_lat, back.lat[np.nonzero(back.nwet > 0)[0]])
     np.testing.assert_array_equal(back.column_lon, back.lon[np.nonzero(back.nwet > 0)[1]])
+
+
+def test_grid_written_as_float64(tmp_path):
+    g = toy_grid()
+    for n in ("area", "dz", "volume"):
+        setattr(g, n, getattr(g, n).astype(np.float32))
+    g.geolat = np.zeros((3, 4), np.float32)
+    g.geolon = np.zeros((3, 4), np.float32)
+    _write_toy(tmp_path, g)
+    with xr.open_dataset(tmp_path / "grid.nc") as ds:
+        assert {n: ds[n].dtype for n in ("area", "dz", "volume", "geolat", "geolon")} == {n: np.float64 for n in ("area", "dz", "volume", "geolat", "geolon")}

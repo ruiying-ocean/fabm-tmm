@@ -32,6 +32,10 @@ which task ran it. Task 9 ran `fabm-tmm …` as `PYTHONPATH=$PWD/src FI_PROVIDER
 had chosen the time step. It took 164 s with a peak memory footprint of 25 GB. The prepared directory is 18 GB, with
 an `Ai` of 1.36 GB per month.
 
+**GM bolus.** `umo` and `vmo` already include the Gent-McWilliams bolus transport, so it is not added again
+(as in Pasquier et al.). The files say so: `umo:comment = "X-ward mass transport from resolved and parameterized
+advective transport."` and `vmo:comment = "Y-ward mass transport from resolved and parameterized advective transport."`
+
 The first PlankTOM run then failed at its first step. `grid.nc` held CMIP's float32 `volcello`/`areacello`, and the
 C++ repair takes float64 volumes. `convert_access.py` now reads both as float64 (commit `aca5e22`; the synthetic
 test now writes float32 CMIP files). `convert-access` was rerun into the same directory: 108 s, exit 0. The 24
@@ -136,7 +140,8 @@ ones are:
   42 % of the wet cells were filled from a neighbour for WOA18 and GLODAP, and 61 % for iron. This comes from the
   method: the curvilinear path gives each 1° source cell to its nearest target cell. ACCESS cells are finer than 1°
   (1/3° of latitude near the equator), so many of them get no source cell and take the value of the nearest one at
-  the same level.
+  the same level. The forcing (wind, shortwave, sea ice, from the coarser Amon/SImon grids) is likewise
+  effectively nearest-neighbour filled on the 1° ocean grid.
 - **Iron:** from `~/ocean_data/climatology/Huang2022_fe_global.nc` (Huang et al. 2022, variable `fe`, 1°, 31
   depths). `PlankTOM_INIT_OCIM.nc` came from a different iron file. Its `fer_fe` differs from what this file gives on
   the OCIM2 grid, and its other six tracers match (Task 8). The 2026-10-22 plan names
@@ -179,7 +184,7 @@ Like that config, it uses `transport: cpp` and `biology_substeps: 1`.
 **Result:** job 5247321 finished cleanly (COMPLETED, 04:17–05:28 on 3 Dec, wall time 1 h 11 min). It wrote
 `years_001-002.nc` (2 annual means), `restart_002.nc` and `years_001-002.done`.
 - **Speed:** the main loop took 3998.6 s for 2 years, about **2000 s per model year** on 32 ranks. The UVic run
-  `uvic_default_ddfe1d5` takes about 46 s per year (228.5 s for 5 years). ACCESS has 31 times as many points (2,665,319 against 87,307), and its
+  `uvic_default_ddfe1d5` takes about 46 s per year (228.5 s for 5 years). ACCESS has about 30 times as many points (2,665,319 against 87,307), and its
   `Ai` has dense 50-level column blocks. The node, compute063, was shared with another user's jobs (load 53 on 64
   cores), so this time is an upper bound.
 - **NaNs:** none at wet points in any of the 68 output fields. The only non-finite values are the 2 × 38,218 land

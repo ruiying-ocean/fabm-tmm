@@ -28,6 +28,10 @@ Keep the data outside the repository. Run from the repository root, with `fabm-t
 
        fabm-tmm convert-access ~/data/access_esm15_otmb ~/data/access_esm15_clim prepared/access_esm15_picontrol_dt<dt> --merra2 MERRA2_DIR
 
+   `convert-access` peaks at about 25 GB of memory for ACCESS-ESM1-5 (`Ai` is 1.36 GB per month): fine on a 38 GB
+   Mac or on HALI. It chooses dt and logs it only at the end, so the output name `dt<dt>` comes from that log
+   line (or pass `--dt` to fix it in advance).
+
 5. Check it:
 
        fabm-tmm check prepared/access_esm15_picontrol_dt<dt>

@@ -58,7 +58,8 @@ def listing():
         for var in names.split():
             files = {}
             for d in search(dict(FACETS, table_id=table, variable_id=var)):
-                name = d["title"]
+                name = Path(d["title"]).name
+                assert name not in ("", ".", ".."), f"bad file name from ESGF: {d['title']!r}"
                 f = files.setdefault(name, dict(size=d["size"], checksum=d["checksum"][0], type=d["checksum_type"][0].lower(), urls=[]))
                 f["urls"] += [u.split("|")[0] for u in d["url"] if u.endswith("|HTTPServer")]
                 m = DATES.search(name)

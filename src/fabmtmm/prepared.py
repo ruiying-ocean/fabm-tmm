@@ -120,13 +120,13 @@ def write_prepared(directory, grid, Ae, Ai, dt, source, forcing, year_days=360.0
     n = len(Ae)
     variables = {
         "nwet": (("lat", "lon"), grid.nwet.astype(np.int32)),
-        "area": (("column",), grid.area),
-        "dz": (("point",), grid.dz),
-        "volume": (("point",), grid.volume),
+        "area": (("column",), grid.area.astype(np.float64)),
+        "dz": (("point",), grid.dz.astype(np.float64)),
+        "volume": (("point",), grid.volume.astype(np.float64)),
     }
-    for name in ("geolon", "geolat"):
+    for name in ("geolon", "geolat"):  # float64 everywhere: the C++ repair requires it
         if getattr(grid, name) is not None:
-            variables[name] = (("lat", "lon"), getattr(grid, name))
+            variables[name] = (("lat", "lon"), getattr(grid, name).astype(np.float64))
     xr.Dataset(
         variables,
         coords={"lon": grid.lon, "lat": grid.lat, "z_interface": grid.z_interface},

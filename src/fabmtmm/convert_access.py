@@ -47,6 +47,7 @@ def pick_dt(TRs, column, volume, candidates=(28800.0, 14400.0, 7200.0)):
     limit = max(np.abs(split_by_column(TR, column, volume)[1].diagonal()).max() for TR in TRs)
     for dt in sorted(candidates, reverse=True):
         if dt / SECONDS_PER_YEAR * limit < 1:
+            log.info("dt %.0f s: stability margin dt*max|diag H| = %.3f (must stay below 1)", dt, dt / SECONDS_PER_YEAR * limit)
             return float(dt)
     raise ValueError(f"no candidate dt is stable; need dt < {SECONDS_PER_YEAR / limit:.3g} s")
 
