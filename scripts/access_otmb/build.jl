@@ -41,6 +41,11 @@ function main(clim, out)
         residual, scale = T' * vol, abs.(T)' * vol
         worst = maximum(abs.(residual) ./ max.(scale, floatmin()))
         @assert all(abs.(residual) .<= 1e-10 .* scale) "month $m: vol' T is not zero (worst column $worst)"
+        # surface freshwater stays in T (no virtual flux): T 1 is its divergence, nonzero only at the surface
+        div = T * ones(N)
+        surface = Lwet .<= nx * ny
+        freshwater_max = maximum(abs, div)
+        freshwater_mean = sum(vol[surface] .* abs.(div[surface])) / sum(vol[surface])
         i, j, v = findnz(T)
         nnzdim, wetdim = NcDim("nnz", length(v)), NcDim("N", N)
         vars = [
@@ -57,7 +62,7 @@ function main(clim, out)
             NetCDF.putvar(nc["v"], v)
             NetCDF.putvar(nc["Lwet"], Lwet)
         end
-        @info "month $m" N nnz = length(v) global_residual = sum(residual) / sum(scale) worst_column = worst seconds = round(time() - t0; digits = 1)
+        @info "month $m" N nnz = length(v) global_residual = sum(residual) / sum(scale) worst_column = worst freshwater_max freshwater_mean seconds = round(time() - t0; digits = 1)
     end
 end
 
