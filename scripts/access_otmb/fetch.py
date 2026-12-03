@@ -108,11 +108,20 @@ def download(name, f, out):
         print(f"have {name}")
         return
     part = out / (name + ".part")
-    for url in dict.fromkeys(f["urls"]):  # NCI-origin replica first as the search lists it
+    for url in dict.fromkeys(f["urls"]):
+        part.unlink(missing_ok=True)
         try:
-            with urllib.request.urlopen(url, timeout=60) as r, open(part, "wb") as fh:
-                while chunk := r.read(1 << 20):
-                    fh.write(chunk)
+            for _ in range(50):  # servers cut long transfers silently: resume with Range until the size is complete
+                have = part.stat().st_size if part.exists() else 0
+                if have >= f["size"]:
+                    break
+                req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as r, open(part, "ab" if have and r.status == 206 else "wb") as fh:
+                        while chunk := r.read(1 << 20):
+                            fh.write(chunk)
+                except OSError as e:
+                    print(f"retry {name}: {e}", file=sys.stderr)
             if digest(part, f["type"]) != f["checksum"]:
                 raise OSError("checksum mismatch")
             part.rename(dest)
