@@ -1,9 +1,8 @@
 # fabm-tmm
 
-fabm-tmm runs [FABM](https://fabm.net) biogeochemistry model offline on ocean transport matrices.
+fabm-tmm runs [FABM](https://fabm.net) biogeochemistry model offline on ocean transport matrices, inspired by [fabmos](https://github.com/BoldingBruggeman/fabmos).
 
-- **Circulations:** OCIM2 (one annual-mean matrix pair) and Prof. Khatiwala-format TMM packages such as UVic and MITgcm
-  (twelve monthly pairs, or their annual mean).
+- **Circulations:** Transport matrix, like OCIM2 (one annual-mean matrix pair) or [MITgcm](https://zenodo.org/records/5517238).
 - **Biology:** any FABM `fabm.yaml`, through pyfabm, with forward-Euler substeps and sinking.
 - **Conservation:** negative concentrations are clipped, then each tracer is rescaled to take back the mass that added.
   The freshwater flux can be applied as a virtual tracer flux that leaves global content unchanged.
@@ -11,7 +10,7 @@ fabm-tmm runs [FABM](https://fabm.net) biogeochemistry model offline on ocean tr
 
 The transport core is a small C++ library and doesn't use tmm4py or PETSc.
 
-It seems to be fast: on an Apple M5 Pro with 6 MPI ranks, a 43-tracer plankton model on the UVic circulation (8-hour steps) runs at about
+It aims to be fast: on an Apple M5 Pro with 6 MPI ranks, a 43-tracer plankton model on the OSUVic circulation (8-hour steps) runs at about
 1,000 model years per day.
 
 ## Install
@@ -108,44 +107,6 @@ mpiexec -n 4 fabm-tmm run run.yaml years_011-020.nc --years 10 --interval-days 3
 
 A model year is 360 days unless the circulation was prepared with `--year-days 365` or `365.25`.
 `--dt` sets the transport step when preparing (default 28800 s). See `fabm-tmm COMMAND --help` for all options.
-
-## Run configuration
-
-Unknown settings are refused.
-
-| Key | Meaning |
-|---|---|
-| `circulation` | prepared circulation directory (required) |
-| `fabm_yaml` | FABM configuration (required) |
-| `biology_substeps` | biology steps per transport step (default 1) |
-| `inputs` | FABM dependency: a number, or `file.nc:variable` |
-| `virtual_flux` | `file.nc:variable` of precipitation minus evaporation (m s⁻¹) |
-| `initial_state` | NetCDF file with tracers on the grid; tracers it lacks start at FABM's values |
-| `output_diagnostics` | FABM diagnostics to write |
-| `redistribute` | horizontal diagnostic: horizontal dependency; each year's global total is fed back evenly the next year |
-| `burial` | groups of `inputs`, `pools` and optional `minus`; removes from the sea floor what the inputs add |
-
-Paths in `circulation`, `fabm_yaml` and `initial_state` are relative to the configuration file. Paths in `inputs` and
-`virtual_flux` are relative to the circulation. Input fields are on the prepared grid, constant or twelve monthly
-records. The converters also write `forcing.nc` into the circulation directory, with the fields they find in the source:
-
-```yaml
-inputs:
-  temperature: forcing.nc:temperature
-  practical_salinity: forcing.nc:salinity
-  surface_air_pressure: 101325.0
-```
-
-For OCIM2, `fabm-tmm forcing-ocim` adds ERA5 and MERRA-2 fields, downloaded with the scripts in `scripts/`.
-
-## Long spin-ups on Slurm
-
-`jobs/hali.job` runs a spin-up in segments. Submitting it again continues after the last finished segment. It was
-written for the HALI cluster at UEA; the options are listed at the top of the file.
-
-```sh
-sbatch -p compute --exclusive --export=ALL,CONFIG=/abs/run.yaml,RUNDIR=/abs/dir jobs/hali.job
-```
 
 ## Tests
 
