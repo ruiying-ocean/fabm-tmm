@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from fabmtmm import institutes
+
 ENV = Path.home() / ".local/share/mamba/envs/fabm-tmm"
 MPIEXEC = os.environ.get("MPIEXEC", str(ENV / "bin/mpiexec"))
 PY = os.environ.get("PY", sys.executable)
@@ -33,10 +35,15 @@ def mpiexec():
     return run
 
 
+def external_institute(name):
+    """Source directory of an institute from outside FABM; the test is skipped unless FABMTMM_INSTITUTES names it."""
+    path = institutes.from_environment().get(name)
+    if path is None:
+        pytest.skip(f"needs the external FABM institute {name}: add {name}=PATH to {institutes.VARIABLE} and rebuild")
+    return Path(path)
+
+
 @pytest.fixture
 def planktom_dir():
-    """The fabm-planktom checkout named by FABMTMM_PLANKTOM; tests that need it are skipped when it is unset."""
-    path = os.environ.get("FABMTMM_PLANKTOM")
-    if not path:
-        pytest.skip("set FABMTMM_PLANKTOM to a fabm-planktom checkout to run the PlankTOM tests")
-    return Path(path).expanduser()
+    """A fabm-planktom checkout: the source of the external institute uea."""
+    return external_institute("uea")

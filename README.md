@@ -46,8 +46,16 @@ They were tested on macOS (Apple silicon), where the Xcode command line tools ar
    MPIEXEC=$CONDA_PREFIX/bin/mpiexec pytest tests -q
    ```
 
+FABM's own models are always included. To add an institute from outside FABM, name its source directory, the one
+with its `CMakeLists.txt`, before installing; several are separated by spaces:
+
+```sh
+export FABMTMM_INSTITUTES="myinst=$HOME/my-fabm-models"
+```
+
 Changes to the Python code take effect directly. After changing Fortran or C++ code, rebuild the two libraries with the
-following command, which recompiles only what changed:
+following command, which recompiles only what changed. Keep `FABMTMM_INSTITUTES` set as for the install, or the
+library is rebuilt without those institutes:
 
 ```sh
 python setup.py build_ext --inplace
@@ -110,8 +118,8 @@ A model year is 360 days unless the circulation was prepared with `--year-days 3
 
 ## Tests
 
-Tests that need an external model are skipped, as are those on real
-circulations unless `FABMTMM_DATA_TESTS=1`. Set `MPIEXEC` to your environment's `mpiexec`.
+Tests that need a model from outside FABM are skipped unless `FABMTMM_INSTITUTES` names its institute, and those on
+real circulations unless `FABMTMM_DATA_TESTS=1`. Set `MPIEXEC` to your environment's `mpiexec`.
 
 ## Documentation
 

@@ -8,7 +8,7 @@
 # FINAL_YEARS with monthly means. Every segment continues from the restart of the
 # previous one and leaves a .done file, so a job that ran out of time carries on from
 # the last finished segment when it is submitted again (unfinished segments start over
-# and overwrite their output). Same layout as fabm-planktom's tools/hali_tmm_uvic.job.
+# and overwrite their output).
 #
 # Usage:
 #   sbatch PARTITION [--ntasks=N] --export=ALL,CONFIG=/abs/run.yaml,RUNDIR=/abs/dir[,NAME=VALUE...] jobs/hali.job
@@ -24,7 +24,8 @@
 #   FINAL_YEARS       5    further years with monthly means
 #   FINAL_MEAN_DAYS   30   their averaging interval (30.4375 for GENIE's 365.25-day year of 3.8-day steps)
 #   MPIRUN_FLAGS      extra options for mpiexec, if the environment's MPI needs any
-#   FABMTMM_PLANKTOM  fabm-planktom checkout built into the FABM library; its commit is logged (none if unset)
+#   FABMTMM_INSTITUTES  external FABM institutes built into the library, "name=path ..." as for the build;
+#                     the commit of each is logged
 [ -r /etc/profile ] && . /etc/profile
 ENV_BIN=${ENV_BIN:-$HOME/miniforge3/envs/fabm-tmm/bin}
 SPINUP_YEARS=${SPINUP_YEARS:-200}
@@ -48,7 +49,10 @@ fi
 PKG=$("$ENV_BIN/python" -c 'import fabmtmm, pathlib; print(pathlib.Path(fabmtmm.__file__).parent)')
 echo "host $(hostname), partition ${SLURM_JOB_PARTITION:-none}, $NTASKS tasks, $(date)"
 echo "fabm-tmm: $(git -C "$PKG" log -1 --oneline 2>/dev/null)"
-[ -n "${FABMTMM_PLANKTOM:-}" ] && echo "fabm-planktom (uea models): $(git -C "$FABMTMM_PLANKTOM" log -1 --oneline 2>/dev/null)"
+for entry in ${FABMTMM_INSTITUTES:-}; do
+  path=${entry#*=}
+  echo "institute ${entry%%=*}: $(git -C "${path/#\~/$HOME}" log -1 --oneline 2>/dev/null)"
+done
 echo "config: $CONFIG"
 
 # segment FIRST_YEAR LAST_YEAR OUTPUT_INTERVAL_DAYS

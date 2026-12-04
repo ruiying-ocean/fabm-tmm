@@ -12,15 +12,14 @@ printf 'libfabric <2.2\nlibfabric1 <2.2\n' >> $ENV/conda-meta/pinned   # keeps i
 conda activate $ENV
 pip install -e PYOCIM   # optional: a pyocim checkout, for fabm-tmm convert-ocim
 
-# 2. Optional, for PlankTOM runs and tests: name a fabm-planktom checkout (with its mocsy submodule).
-#    Without FABMTMM_PLANKTOM the library is plain FABM and the PlankTOM tests are skipped.
-export FABMTMM_PLANKTOM=$HOME/fabm-planktom
-git -C $FABMTMM_PLANKTOM submodule update --init
+# 2. Optional: models from institutes outside FABM, as name=source-directory entries separated by spaces.
+#    Without FABMTMM_INSTITUTES the library has FABM's own models, and tests that need others are skipped.
+export FABMTMM_INSTITUTES="myinst=$HOME/my-fabm-models"
 
 # 3. fabm-tmm
 cd fabm-tmm           # this repository
 git submodule update --init --recursive
-pip install --no-deps -e .       # with the uea models if FABMTMM_PLANKTOM is set
+pip install --no-deps -e .       # with the institutes FABMTMM_INSTITUTES names
 MPIEXEC=$ENV/bin/mpiexec pytest tests -q
 ```
 
@@ -30,6 +29,7 @@ runs two threads per rank that never sleep: about 1.3 cores per rank, even idle.
 outnumber the cores, runs slow down severalfold. 2.1.0 works with MPICH 5.0.2. Where the pin is not possible,
 `export FI_PROVIDER=tcp` avoids the sockets provider instead.
 
-After changing Fortran or C++ code, or `FABMTMM_PLANKTOM`, run `python setup.py build_ext --inplace`. Keep
-`FABMTMM_PLANKTOM` set for every build: a build without it makes a library without the uea models.
+After changing Fortran or C++ code, or `FABMTMM_INSTITUTES`, run `python setup.py build_ext --inplace`. Keep
+`FABMTMM_INSTITUTES` set for every build: a build without it makes a library without those institutes. To have it
+set whenever the environment is active: `conda env config vars set FABMTMM_INSTITUTES="..." -p $ENV`.
 See [C++ transport](cpp-transport.md) for the transport library.

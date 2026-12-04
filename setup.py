@@ -4,20 +4,24 @@ import sys
 import subprocess
 from setuptools import setup
 
-FABM_BASE = os.path.join(os.path.abspath(os.path.dirname(__file__)), "extern/fabm")
+HERE = os.path.abspath(os.path.dirname(__file__))
+FABM_BASE = os.path.join(HERE, "extern/fabm")
 sys.path.insert(0, os.path.join(FABM_BASE, "src/drivers/python"))
+sys.path.insert(0, os.path.join(HERE, "src"))
 
 from build_cmake import CMakeExtension, bdist_wheel, CMakeBuild
+from fabmtmm import institutes
 
 os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", str(os.cpu_count() or 1))
 
-# Optional: fabm-planktom's uea (PlankTOM) models, from the checkout FABMTMM_PLANKTOM names. Both options are passed
-# even when it is unset, so that an existing build directory does not keep an earlier choice.
-planktom = os.environ.get("FABMTMM_PLANKTOM", "")
-if planktom:
-    planktom = os.path.abspath(os.path.expanduser(planktom))
-    if not os.path.isdir(planktom):
-        sys.exit(f"FABMTMM_PLANKTOM={planktom} is not a directory")
+# Optional: institutes from outside FABM, named by FABMTMM_INSTITUTES (see fabmtmm/institutes.py)
+try:
+    external = institutes.from_environment()
+except ValueError as e:
+    sys.exit(str(e))
+for name, path in external.items():
+    if not os.path.isfile(os.path.join(path, "CMakeLists.txt")):
+        sys.exit(f"{institutes.VARIABLE}: {path}, the source of institute {name}, has no CMakeLists.txt")
 
 
 class Build(CMakeBuild):
@@ -42,8 +46,7 @@ setup(
         CMakeExtension(
             "fabmtmm.fabm_tmm",
             "-DPYFABM_DEFINITIONS=_FABM_DIMENSION_COUNT_=2;_FABM_DEPTH_DIMENSION_INDEX_=2;_FABM_MASK_TYPE_=integer;_FABM_MASKED_VALUE_=0;_FABM_BOTTOM_INDEX_=-1",
-            f"-DFABM_EXTRA_INSTITUTES={'uea' if planktom else ''}",
-            f"-DFABM_UEA_BASE={planktom}",
+            *institutes.cmake_args(external),
         ),
         CMakeExtension("fabmtmm.tmm_cpp"),
     ],
